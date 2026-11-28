@@ -62,7 +62,7 @@ Roles are hierarchical: `creator` can also review and read; `reviewer` can also 
 
 | Endpoint | Minimum role |
 |---|---|
-| `POST /documents`, `POST /documents/:id/versions` (multipart), upload-target creation, `POST /versions/:id/complete` | creator |
+| `POST /documents`, `POST /documents/:id/versions` (multipart), `POST /uploads`, `POST /documents/:id/uploads`, `POST /versions/:id/complete` | creator |
 | `POST /values/:id/review`, retry extraction | reviewer |
 | `GET /documents`, `GET /documents/:id`, `GET /documents/:id/progress`, version history | read_only |
 | `POST /auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me` | public / authenticated |
@@ -94,12 +94,14 @@ Roles are hierarchical: `creator` can also review and read; `reviewer` can also 
 `StorageAdapter`: `createUploadTarget(key, maxSize, ttl)`, `head(key)`, `read(key)`, `exists(key)`.
 
 Primary flow (signed URL, so file bytes never pass through the API):
-1. Creator calls `POST /documents` or `POST /documents/:id/versions` with metadata (type, filename, size). API inserts document + version with `upload_status=awaiting_upload` and returns `{ versionId, uploadUrl, expiresAt, headers }`.
-2. Client `PUT`s the file to `uploadUrl`.
-3. Client calls `POST /versions/:id/complete`. The API verifies the object (exists, size matches, starts with `%PDF`, records sha256), sets `verified`, and in one transaction writes the job row and enqueues extraction.
-4. The sweeper marks versions stuck in `awaiting_upload` past expiry as `rejected`.
+1. Creator calls `POST /uploads` (new document: type, title, filename, sizeBytes) or `POST /documents/:id/uploads` (new version: filename, sizeBytes). The API inserts the document/version with `upload_status=awaiting_upload` and an `upload_expires_at`, and returns `{ documentId, versionId, versionNo, upload: { url, method, headers, expiresAt } }`.
+2. Client `PUT`s the file to `upload.url`. The URL only accepts a body of exactly the declared size.
+3. Client calls `POST /versions/:id/complete`. The API checks the object (exists, size matches, `%PDF-` header, `%%EOF` trailer), records sha256, sets `verified`, and in one transaction creates the job row and updates `latest_version_id`; then it publishes to the queue. Calling it again is a no-op (`alreadyCompleted: true`). A failed check marks the version `rejected` (reason in `error`) and deletes the object.
+4. A sweeper rejects versions stuck in `awaiting_upload` past `upload_expires_at` (currently run inside the API every `UPLOAD_SWEEP_INTERVAL_MS`; may move to the worker).
 
-Second path (kept for brief compatibility): multipart `POST /documents` and `POST /documents/:id/versions` with the file. Both paths share one verification class.
+Second path (brief-compatible, separate routes): multipart `POST /documents` (fields `type`, optional `title`, `file`) and `POST /documents/:id/versions` (field `file`). The API verifies the bytes, writes them through the adapter, and commits. Both paths end in the same `commitVerified` transaction, so the job row is written exactly once per version.
+
+If Redis is down at enqueue time the request still succeeds: the job row is `queued` in Postgres and the recovery sweeper (M4) publishes it later. Queue job ids are `extract-<versionId>` (BullMQ forbids `:`).
 
 Drivers:
 - `s3`: real presigned PUT; the bucket needs a CORS rule allowing `PUT` from the frontend origin.
@@ -111,7 +113,7 @@ Deployment constraint: Railway volumes attach to a single service, so the API an
 
 - Postgres holds all state: documents, versions, values, reviews, audit log, `extraction_jobs` (status, attempts, lease expiry, error), `extraction_runs` (prompt, raw response, provider, model).
 - Redis holds only BullMQ job messages and is disposable.
-- Enqueue: version row + job row are written in one DB transaction, then the job is added to BullMQ with the deterministic id `extract:<versionId>`.
+- Enqueue: version row + job row are written in one DB transaction, then the job is added to BullMQ with the deterministic id `extract-<versionId>`.
 - Worker claims a job with `UPDATE ... WHERE status='queued' RETURNING` and takes a lease. A concurrent run exits.
 - Recovery sweeper (worker, on boot and every ~30s): re-enqueues `queued` jobs missing from Redis; resets `extracting` jobs with an expired lease to `queued`, or to `failed` after N attempts. The lease is the authority over BullMQ stalled-job detection.
 - Idempotency: `UNIQUE(version_id, field)` on `extracted_values`; deterministic job ids.
@@ -138,7 +140,7 @@ Deployment constraint: Railway volumes attach to a single service, so the API an
 - `users(id, email, password_hash, role, created_at)`
 - `refresh_tokens(id, user_id, family_id, token_hash, expires_at, revoked_at)`
 - `documents(id, type, title, live_version_id, latest_version_id, created_by)`
-- `document_versions(id, document_id, version_no, file_key, size_bytes, sha256, upload_status, text_hash, parsed_text, status, error, uploaded_by, created_at)`
+- `document_versions(id, document_id, version_no, filename, file_key, upload_expires_at, size_bytes, sha256, upload_status, text_hash, parsed_text, status, error, uploaded_by, created_at)`
 - `extraction_jobs(id, version_id, status, attempts, lease_until, error)`
 - `extraction_runs(id, version_id, provider, model, prompt, raw_response, created_at)`
 - `extracted_values(id, version_id, field, value, evidence, evidence_hash, is_gap, gap_reason, prev_value_id, UNIQUE(version_id, field))`: immutable after extraction.
@@ -164,4 +166,6 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 - Concurrent reviewers are not coordinated.
 - No login rate limiting or lockout yet.
 - Integration tests need a `TEST_DATABASE_URL` database (`CREATE DATABASE app_test`); they are skipped when it is unset.
-- Host port 5433 is used for Postgres to avoid clashing with a local Postgres on 5432.
+- Host ports 5433 (Postgres) and 6380 (Redis) are used to avoid clashing with local installs on 5432/6379.
+- Relative paths in `.env` (`./data/uploads`, `./fixtures`) are relative to the repo root; run CLIs from there or use absolute paths (Docker will).
+- A rejected version keeps `status=queued`; consumers must read `upload_status` first (the API will expose a derived status in M5).

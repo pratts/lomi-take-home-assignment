@@ -90,7 +90,9 @@ model DocumentVersion {
   id           String        @id @default(uuid()) @db.Uuid
   documentId   String        @map("document_id")
   versionNo    Int           @map("version_no")
+  filename     String
   fileKey      String        @map("file_key")
+  uploadExpiresAt DateTime?  @map("upload_expires_at")
   sizeBytes    BigInt        @map("size_bytes")
   sha256       String?
   uploadStatus UploadStatus  @default(awaiting_upload) @map("upload_status")

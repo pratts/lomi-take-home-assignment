@@ -23,12 +23,12 @@ Mark tasks `[x]` as they are completed.
 - Tests: role matrix, expired/tampered token, refresh reuse, missing role, Origin mismatch.
 
 ## M2. Ingestion and storage
-- [ ] `StorageAdapter` with local (HMAC-signed PUT) and S3 drivers
-- [ ] Upload verification class (size, `%PDF` magic, sha256)
-- [ ] Signed-URL flow: create target, `PUT`, `POST /versions/:id/complete`
-- [ ] Multipart `POST /documents` and `POST /documents/:id/versions` sharing the same verification
-- [ ] Transactional version + job row + enqueue; expiry sweep for abandoned uploads
-- [ ] Seed version 1 of each fixture document through the adapter
+- [x] `StorageAdapter` with local (HMAC-signed PUT) and S3 drivers
+- [x] Upload verification class (size, `%PDF` magic, sha256)
+- [x] Signed-URL flow: `POST /uploads`, `POST /documents/:id/uploads`, `PUT` to the URL, `POST /versions/:id/complete`
+- [x] Multipart `POST /documents` and `POST /documents/:id/versions` sharing the same verification
+- [x] Transactional version + job row + enqueue; expiry sweep for abandoned uploads
+- [x] Seed version 1 of each fixture document through the adapter
 - Tests: wrong type, oversize, size mismatch, expired signature, adapter contract test on both drivers.
 
 ## M3. Extraction pipeline

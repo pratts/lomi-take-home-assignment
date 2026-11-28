@@ -2,7 +2,7 @@ import { execSync } from "node:child_process";
 import { resolve } from "node:path";
 import { Controller, Get, Post, type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
-import cookieParser from "cookie-parser";
+import { configureApp } from "../src/configure-app";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient, Role, hashPassword } from "@app/db";
@@ -32,7 +32,7 @@ describe.skipIf(!url)("auth (integration, real Postgres)", () => {
     prisma = new PrismaClient({ datasources: { db: { url } } });
     const ref = await Test.createTestingModule({ imports: [AppModule], controllers: [ProbeController] }).compile();
     app = ref.createNestApplication();
-    app.use(cookieParser());
+    configureApp(app);
     await app.init();
   });
 
