@@ -8,3 +8,7 @@ data/uploads/*
 data/logs/*
 !data/**/.gitkeep
 *.jsonl
+
+# Playwright output
+test-results/
+playwright-report/
