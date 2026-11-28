@@ -1,3 +1,4 @@
+# Rendered at container start: only API_UPSTREAM and DNS_RESOLVER are substituted (see docker/web.Dockerfile).
 server {
   listen 80;
   root /usr/share/nginx/html;
@@ -6,12 +7,13 @@ server {
   # Uploads go to /api/storage/upload/... (local storage driver) and are up to 10 MB.
   client_max_body_size 12m;
 
-  # Docker's embedded DNS. A variable in proxy_pass makes nginx re-resolve `api` instead of caching
-  # its address forever, so the API can be restarted or recreated without restarting this container.
-  resolver 127.0.0.11 valid=10s;
+  # DNS server used to find the API. A variable in proxy_pass makes nginx re-resolve it instead of caching the
+  # address forever, so the API can be restarted or recreated without restarting this container.
+  # Defaults are for docker compose (embedded DNS, service `api`); override both when deploying elsewhere.
+  resolver ${DNS_RESOLVER} valid=10s;
 
   location /api/ {
-    set $api_upstream http://api:3000;
+    set $api_upstream ${API_UPSTREAM};
     rewrite ^/api/(.*)$ /$1 break;
     proxy_pass $api_upstream;
     proxy_http_version 1.1;

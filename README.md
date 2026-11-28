@@ -1,130 +1,192 @@
-# Take-Home Assignment — Senior Full Stack Engineer, Lomi Labs
+# Document review: PDF in, LLM extraction, human review, versions
 
-Thanks for making it to this stage. This assignment is a miniature of the kind of system you'd build with us: PDF documents go in, an LLM extracts structured values, and a human reviews every value before it's trusted — including when a document comes back revised.
+Upload a PDF (invoice, lease, market report). An LLM extracts a fixed set of fields, **each with the exact passage it came from**. A reviewer checks every value against its quote and approves or corrects it. When a revised document arrives, only the values whose evidence changed need review again.
 
-**Deadline: Saturday 28 November 2026 at 23:59 UTC.**
+The assignment brief is in [`documents/assignment-brief.md`](documents/assignment-brief.md); design notes and the reasoning behind each choice are in [`documents/technical-draft.md`](documents/technical-draft.md).
 
-We'd rather see a smaller thing done well than everything half-done. If you run out of time, cut scope deliberately and say so in your README — knowing what to cut is part of what we're evaluating.
+- [Run it](#run-it) · [What to click first](#what-to-click-first) · [How it works](#how-it-works) · [Repository layout](#repository-layout) · [Data model](#data-model)
+- [Extraction: what lives in Redis, what lives in Postgres](#extraction-what-lives-in-redis-what-lives-in-postgres) · [Versions and carry-over](#versions-and-carry-over)
+- [Decisions the brief left open](#decisions-the-brief-left-open) · [Tests](#tests) · [Deployment](#deployment) · [What I cut, and what next](#what-i-cut-and-what-next) · [At 10,000 documents](#at-10000-documents)
 
-A note before you start: some decisions in this brief are deliberately left open, and some of the options we mention are deliberately tempting. There is no single correct architecture — but every choice you make is part of the evaluation.
+## Run it
 
----
-
-## The problem
-
-Our clients send us documents as PDFs (invoices, leases, reports). We extract key values from them with an LLM, but extraction is never trusted blindly: a reviewer checks each extracted value against the exact passage it came from and approves or corrects it. And documents change — a client sends a revised version, and the work already reviewed must not be thrown away.
-
-Build a small app that does this end to end:
-
-1. **Ingest** a PDF document.
-2. **Extract** values from it with an LLM.
-3. **Review** each value in a web UI — see it beside its source quote, approve it or correct it.
-4. **Re-extract** when a new version of the document arrives — carrying over reviews whose evidence didn't change.
-
-## What we provide
-
-The `fixtures/` folder in this repo:
-
-- `fixtures/documents/` — four sample PDFs: an invoice, a **revised version of the same invoice**, a lease excerpt, and a market report excerpt.
-- `fixtures/documents.json` — the manifest: each document's id, type, title, and versions. Seed only version 1 of each document; the invoice's version 2 exists so you (and we) can exercise re-extraction by uploading it.
-- `fixtures/expected-fields.json` — the fields to extract per document type.
-
-## What you build
-
-### 0. A monorepo
-
-Structure the project as a **single monorepo managed with Turborepo** (on top of pnpm or yarn workspaces), with a task pipeline that actually does something — build, test, and lint wired through `turbo.json`, not a decorative config. How you split it into packages and where you draw the boundaries is entirely up to you, and it's part of what we evaluate. One `docker compose up` at the repo root must still start everything.
-
-### 1. API (Node.js + TypeScript)
-
-- `POST /documents` — upload a PDF (type + file).
-- `POST /documents/:id/versions` — upload a new PDF for an existing document.
-- `GET /documents/:id` — current version, status (`queued`, `extracting`, `extracted`, `failed`), and the extracted values once ready.
-- `POST /values/:id/review` — approve a value as-is, or correct it. Whether a correction replaces the value or lives beside it as an annotation is your call — pick one model and keep the API and UI consistent with it.
-- `GET /documents/:id/progress` — counts of pending / approved / corrected / carried-over values.
-
-Express, Nest, Fastify — your choice. **Postgres is the system of record** for documents, values, and reviews. **Extraction work runs through a Redis-backed job queue** (BullMQ or similar). Draw the Redis/Postgres line carefully: Redis coordinates work; anything that must survive — extracted values, reviews, job outcomes a user can see — lives in Postgres. Where exactly you put that line, and how the two stay consistent when one of them fails, is part of what we evaluate.
-
-### 2. Extraction: PDF → LLM
-
-The extraction itself is **LLM-based — this is not optional**. Parse the PDF's text (any library you like), send it to an LLM (Anthropic, OpenAI, or any provider with structured output — your choice), and ask for the document type's expected fields.
-
-How extraction runs is yours to design, but these behaviors are required and we test them:
-
-- **Uploading must feel instant.** `POST /documents` responds right away; extraction takes as long as the LLM takes, and the UI shows the document's status while it's underway. An upload must never wait for the LLM.
-- **A restart must not lose work.** If we `docker compose restart` (or kill a container) mid-extraction, the system comes back and the document either completes or is visibly retryable — never stuck in `extracting` forever, never silently lost.
-- **Extracting the same document version twice must not duplicate values** — however the second run happens (a retry, a crash recovery, an impatient user).
-- **A failure is a state, not an exception.** An LLM or parsing error leaves the document visibly `failed` and retryable.
-- **A Redis flush is not a disaster.** If we run `FLUSHALL` on Redis and restart the stack, no extracted value, review, or visible job outcome is lost, and any document that was mid-extraction ends up completed or visibly retryable — never stuck. We will do this.
-
-And for the extraction's output:
-
-- **Each extracted value must carry its evidence**: the exact passage of the document it came from. You must **validate that the quoted evidence actually appears verbatim in the parsed text of the version being extracted** — a value whose evidence doesn't appear there is stored as a **gap** (`value: null`, with a reason), never kept. This is your hallucination defense, and we test it.
-- A field the LLM can't find is a **gap with a reason**, never a guess.
-- Whether you store each version's parsed text or re-parse on demand is your call — but evidence validation and the review UI for version N must always work against version N's text, including after version N+1 exists.
-- The sample documents are a page each — a full test cycle costs well under a dollar on any mainstream model. Keep the prompt and the raw LLM response stored or logged per extraction so it's debuggable.
-
-### 3. Re-extraction and review carry-over
-
-When a new version of a document is uploaded and extracted:
-
-- A value whose **evidence is unchanged** between versions keeps its review (approval or correction) and is marked **carried over**.
-- A value whose evidence **changed** goes back to **pending**, with the previous version's value and review shown beside it so the reviewer sees what changed.
-- Nothing from the old version is deleted: earlier versions and their reviews remain queryable.
-- A new version can arrive **while the previous one is still extracting**. Decide what happens — reject, queue, supersede — and document it. We will try it.
-
-Deciding what "unchanged" means — and making it hold up when the whole document's text shifts around — is yours to design. Explain your approach in the README. The revised invoice in `fixtures/` changes two fields and leaves the rest alone; after uploading it, a reviewer should have exactly the changed values to re-review.
-
-### 4. Review UI (React — Next.js or Vite, your choice)
-
-- A document list with extraction status, current version, and review progress. Whether the UI polls, streams, or refreshes on demand is your call — pick what this problem actually needs and say why.
-- A document detail view: each extracted value shown **beside its source quote** (highlighting the quote within the document text is a nice touch, not a requirement).
-- Approve / correct actions per value. Corrections need a value and optionally a note.
-- Gaps visible with their reasons, never hidden.
-- After a re-extraction: carried-over values distinguishable from newly pending ones, and changed values showing their previous value and review.
-
-Polish matters less than clarity: a reviewer should understand what needs their attention within five seconds of opening the page.
-
-### 5. Running locally
+You need Docker (with Compose). Nothing else.
 
 ```sh
-docker compose up
+cp .env.example .env
+# edit .env: set POSTGRES_PASSWORD, JWT_SECRET, STORAGE_SIGNING_SECRET, SEED_USER_PASSWORD
+#   (JWT_SECRET and STORAGE_SIGNING_SECRET need 32+ characters, e.g. `openssl rand -hex 24`)
+# optional: OPENAI_API_KEY and OPENAI_MODEL for real extraction
+
+scripts/up.sh          # builds the images and starts everything, then prints the URL
 ```
 
-at the repo root must start everything your system needs, run migrations, and seed version 1 of the sample documents from `fixtures/` so we can click around immediately.
-If you are able to deploy, share us the live link.
+Open **http://localhost:8080**. `docker compose up` works too when `OPENAI_API_KEY` and `OPENAI_MODEL` are set; `scripts/up.sh` additionally runs the containers as your user (so `./data` stays yours) and, **when there is no API key, starts a free local mock LLM** whose answers come from simple rules, not a model. The mock is for clicking around without a key; it is not a quality reference.
 
-### 6. Tests
+It starts, in order: Postgres and Redis; a one-shot `migrate` (migrations + demo users); `api`, `worker`, `web`; and a one-shot `seed` that uploads version 1 of the three sample documents from `fixtures/` (extraction begins at once).
 
-Test what's most likely to break.
+| Command | Does |
+|---|---|
+| `scripts/up.sh [service...]` | start everything, or just the named services (`redis`, `postgres`, `worker`, ...) |
+| `scripts/down.sh [service...]` | stop and remove (data in `./data` is kept) |
+| `scripts/dev.sh` | run API, worker and Vite on your machine (hot reload) with only Postgres/Redis in Docker |
+| `scripts/chaos-docker.sh` | kill and restart the worker and Redis mid-extraction and check that it recovers |
 
-### 7. README
+Host ports are 8080 (web), 3000 (API), 5433 (Postgres), 6380 (Redis); change them with `WEB_PORT`, `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` in `.env` if something else uses them. Don't run `scripts/dev.sh` and the Docker stack at the same time: they share the database and queue ports, and the scripts will refuse to.
 
-Short, written for an engineer joining the project:
+Demo users (password = `SEED_USER_PASSWORD`): `creator@example.com`, `reviewer@example.com`, `reader@example.com`. Add more with `documents/scripts/create-user.ts` (there is no sign-up).
 
-- How to run it and what to click first.
-- How the monorepo is laid out and why.
-- Your schema and why — especially how versions, values, and reviews relate.
-- How extraction is coordinated: what lives in Redis, what lives in Postgres, and how they stay consistent when one fails.
-- The open decisions this brief left you, what you chose, and why.
-- What you cut for time, and what you'd do next.
-- Anything you'd change at 10,000 documents.
+## What to click first
 
-## Rules
+1. Sign in as **reviewer**. The list is sorted by what needs a human: the three sample documents are at the top under "to review".
+2. Open the **invoice**. Each value sits beside the exact quote it came from; click a value and the quote lights up in the source text on the right. Approve the values, **Correct** one (the original stays visible beside your correction), and when the last one is reviewed the version goes **live**.
+3. Sign in as **creator**, open the invoice, **Upload new version**, choose `fixtures/documents/invoice-001.v2.pdf`. The page says *"Compared with v1: 2 changed, 3 carried over"*. Sign in as reviewer again: only `due_date` and `total_amount` need review, each showing what it was and how it had been reviewed. Review them and v2 replaces v1 as live; v1 stays readable.
+4. Sign in as **reader** (read-only): you can read everything and review nothing; opening `/upload` shows an access error with a button home.
+5. Try breaking it: `docker compose restart worker` or `docker compose kill worker` while a document is extracting, or `FLUSHALL` in Redis. Nothing is lost; the document finishes or is visibly retryable.
 
-- **AI coding tools are allowed and expected** — we use them daily. You own every line you submit: the interview digs into your design decisions, and "the AI wrote that part" is not an answer we can hire on. You should submit your coding agent session logs along with the code.
-  - _Getting your logs from Claude Code:_ every session is saved as a JSONL file under `~/.claude/projects/<your-project-folder>/` — copy the `.jsonl` files for the sessions you used. Alternatively, run `/export` inside a session to save that conversation as a readable file. Other tools (Cursor, Codex, etc.): export or copy whatever session history the tool provides.
-  - _Where to put them:_ upload the exported log(s) to a **public GitHub Gist** ([gist.github.com](https://gist.github.com)) — one gist, one file per session — and submit the gist link. Don't attach raw `.jsonl` files and don't commit them into the repo.
-- **Any libraries you like.** Prisma, Drizzle, raw SQL; any PDF parser; any LLM SDK. Choose what you'd defend.
+## How it works
 
-## Submitting
+```
+ browser ──► web (nginx :8080) ──/api──► api (NestJS :3000) ──► Postgres  (system of record)
+                                             │                    ▲
+                                             └──► Redis (BullMQ) ─┤        files: local disk or S3
+                                                      │           │        (browser uploads straight to storage
+                                                      ▼           │         via a signed URL; bytes skip the API)
+                                                   worker ────────┘──► LLM (OpenAI or Claude)
+```
 
-Submit everything at **[submit.lomilabs.ai](https://submit.lomilabs.ai)** — that portal is the only submission channel, so don't email it to us.
+1. **Upload.** The browser asks the API for a signed URL, `PUT`s the PDF straight to storage, then calls `complete`. The API verifies the bytes (it is a PDF, the declared size, the trailer), writes the version and a job row in **one transaction**, and only then tells Redis. `POST /documents` (multipart) exists too, as the brief describes. The upload never waits for the model.
+2. **Extract.** The worker claims the job, parses the PDF, stores the parsed text on the version, asks the model for the type's fields (structured output), and **validates every quote against that version's text**. A value whose quote is not in the document becomes a *gap* (value null, with a reason), never a guess.
+3. **Review.** A reviewer approves or corrects each value. Reviews are append-only; the extracted value is never edited.
+4. **Re-extract.** A new version is compared with the previous one; unchanged values keep their review.
 
-What to include:
+Roles (from the JWT, enforced on every endpoint and mirrored in the UI): **creator** can upload, review and read; **reviewer** can review and read; **read-only** can read. Auth is an httpOnly access cookie plus a rotating refresh cookie; the browser sees one origin (nginx proxies `/api`), so there is no CORS and CSRF is handled by `SameSite=Strict` plus an `Origin` check.
 
-1. **Code** — your git repo link, public or with access granted to us. If you deployed it, the live link too.
-2. **Coding agent session log** — the gist link from the Rules section above. Make sure the gist is public, not secret.
-3. **Explanation video — bonus, and it counts for a lot.** Not required, but a few minutes of you walking us through the app and talking through the decisions you made — what you chose, what you cut, what you'd do differently — tells us more than the code alone, and it's the best way to show the thinking behind it. Upload it to **[Loom](https://loom.com)**, **[Cap.so](https://cap.so)**, or **Google Drive**, and set sharing so **anyone with the link can view** it (on Drive: _Anyone with the link_ → _Viewer_). Open the link in an incognito window before you submit — a link only you can see is the same as no link.
+## Repository layout
 
-Double-check every link you submit resolves for someone who isn't you.
+```
+backend/
+  api/            NestJS REST API: auth, uploads, reads, reviews, health  (+ openapi.json, generated)
+  worker/         NestJS BullMQ consumer: parse, LLM, validate, carry over, recover
+  packages/
+    contracts/    zod schemas and types shared by api and worker (the API contract)
+    db/           Prisma schema, migrations, seed, the "go live" rule
+    storage/      local-disk and S3 drivers behind one interface (signed upload URLs)
+    queue/        publishing extraction jobs (shared by api and worker)
+    logger/       pino to stdout and data/logs
+frontend/web/     React + Vite SPA. Imports NOTHING from backend/: it only reads backend/api/openapi.json
+tests/
+  e2e/            real API + worker processes, mock LLM: restarts, kills, FLUSHALL, versions
+  ui/             Playwright (real Chromium) against the running stack
+  mock-llm/       the free rule-based stand-in for the OpenAI API
+docker/           one Dockerfile per service + the nginx template
+documents/        design notes, milestones, deployment, the original brief, create-user script
+scripts/          up / down / dev / chaos-docker
+data/             postgres, uploads, logs (bind-mounted by compose)
+```
+
+**Why this split.** The brief asks for Turborepo with pipelines that do something and leaves the boundaries to me. `backend` and `frontend` are separate trees that can be built, tested and deployed independently (a lint rule fails the build if the frontend imports backend code; the only link is the generated `openapi.json`, from which the web app generates its types). `contracts` is shared by `api` and `worker` so the two services cannot disagree about a shape. Each service has its own unit tests; cross-service behaviour lives in `tests/`. `turbo run build lint test` runs the lot.
+
+## Data model
+
+```
+documents ──< document_versions ──< extracted_values ──< reviews
+   │  live_version_id ─► a version             │  prev_value_id ─► the same field in the previous version
+   │  latest_version_id ─► a version           └─ UNIQUE (version_id, field)
+   └─ type, title                          document_versions ──< extraction_jobs, extraction_runs
+users ──< refresh_tokens       audit_log (append-only)
+```
+
+| Table | Holds | Why it is shaped this way |
+|---|---|---|
+| `documents` | one logical document; `live_version_id`, `latest_version_id` | "live" and "newest" are different things: a version is live only once fully reviewed |
+| `document_versions` | file key, size, sha256, `parsed_text`, `text_hash`, `upload_status`, `status` | never deleted; carries the text its own evidence offsets refer to, so v1's review UI still works after v2 exists |
+| `extracted_values` | field, value, **evidence**, offsets, `evidence_hash`, gap + reason, `prev_value_id` | **immutable** after extraction; `UNIQUE(version_id, field)` makes a second run harmless |
+| `reviews` | value, **version**, reviewer, `approved / corrected / carried_over`, corrected value, note, `carried_from_review_id` | append-only; the newest row per value is the effective review; composite FK guarantees the value belongs to `version_id`; carry-over is just another review row with a pointer to its origin |
+| `extraction_jobs` | status, attempts, **lease**, error | the durable record of work; Redis is only told about it |
+| `extraction_runs` | full prompt, raw reply, provider, model, error per attempt | so any extraction can be debugged |
+| `audit_log` | who did what | logins, uploads, reviews, retries |
+
+## Extraction: what lives in Redis, what lives in Postgres
+
+**The line:** Redis *coordinates* work; everything that must survive (jobs, values, reviews, outcomes a user can see) is in Postgres. Redis can be wiped at any moment without losing a byte of data.
+
+- **Enqueue.** The version, its job row and the "verified" flag are written in one Postgres transaction. Then the API publishes to Redis. If that publish fails, the job stays `queued` in Postgres.
+- **Claim.** One atomic `UPDATE ... WHERE status='queued' OR (running AND lease expired) RETURNING`: of any number of workers (or duplicate deliveries), exactly one wins. The winner holds a **lease** (30 s) and renews it while healthy.
+- **Write.** Values, carried-over reviews, the `extracted` status and the live pointer are saved in **one transaction**, guarded by "the version must still be `extracting`", with `UNIQUE(version_id, field)` behind it. Running the same version twice, by any route, cannot duplicate values.
+- **Heal.** Every worker runs a sweeper (boot + every 30 s): a `running` job whose lease expired (worker died) goes back to the queue, and after 3 lost attempts becomes **visibly failed and retryable**; every `queued` job missing from Redis (FLUSHALL, restart, failed publish) is published again. It also replaces the dead worker's stale queue entry, which BullMQ would otherwise drop as a duplicate.
+- **Failure is a state.** An LLM or parse error marks the version and job `failed` with the reason; `POST /versions/:id/retry` re-queues it.
+
+| What goes wrong | What happens |
+|---|---|
+| Worker killed / `docker compose restart worker` mid-extraction | lease expires (≤30 s), a worker re-claims, finishes; no duplicates |
+| `FLUSHALL` or Redis restart | sweeper republishes every queued job from Postgres |
+| Worker keeps dying on one document | after 3 attempts: `failed`, "worker stopped responding", retry button |
+| LLM outage / malformed reply | `failed` with the reason; retry when ready |
+| API crashes between the DB write and the publish | job is `queued` in Postgres; sweeper publishes it |
+| Same version extracted twice (retry, impatient click, recovery) | the second claim is refused or its write is a no-op |
+
+These are exercised, not just described: `tests/e2e` and `scripts/chaos-docker.sh` do each of them against real processes and containers.
+
+## Versions and carry-over
+
+- A value's review is **kept** when the extracted value is the same **and** the evidence it came from is the same. "Same evidence" compares a hash of the *normalized* quote (Unicode folded, typographic quotes/dashes folded, whitespace and line breaks collapsed, case kept). So a document whose text merely shifted, re-wrapped, or gained unrelated sentences keeps its reviews; an edited word, number or capitalisation does not.
+- A changed value goes back to **pending** and keeps a link to the previous version's value, so the UI shows *"It was 2025-10-14 (approved by …)"* beside it. Nothing from the old version is deleted.
+- **Gaps are never carried.** With no evidence there is nothing to compare, and "confirmed missing" may no longer be true.
+- **Identical text** (only layout changed): the model is skipped, the values are copied, and they **still go through review** (auto-approving them is a planned setting, not built).
+- A version goes **live** the moment its last value has a review; if everything carried over, that is immediately. Only the latest version can be reviewed.
+- **A version uploaded while the previous one is still extracting** is queued and runs after it (per-document ordering is enforced in the claim), so the comparison always sees final values.
+
+## Decisions the brief left open
+
+| Decision | Choice | Why |
+|---|---|---|
+| Correction: replace or annotation | **Annotation**: a review row beside the untouched value; the effective value is derived | the model's output stays auditable; "what it said / what a human decided" are both always visible |
+| New version while the previous is extracting | **Queue it**, strictly in order per document | carry-over needs the previous values to be final; rejecting loses work, superseding discards a half-reviewed history |
+| What "unchanged" means | value equal **and** hash of normalized evidence equal | robust to layout shifts, strict about content (see above) |
+| Where to parse | once, stored per version (`parsed_text`) | validation and highlighting always use *that version's* text |
+| Live updates | **polling**, every 3 s, only while something is queued/extracting | a status change takes seconds and matters to whoever has the page open; SSE would add a long-lived connection type for little gain |
+| Frontend | **React + Vite**, not Next | all state is server-side, there is no SSR need, and a static bundle behind nginx is simplest to deploy independently |
+| Auth | httpOnly cookies, same-origin via nginx | tokens are never readable by page scripts; no CORS |
+| Reviews belong to | the value, with `version_id` on every row | per-value decisions, cheap "all reviews of this version" |
+| Gaps | reviewable (confirm missing / fill in); never carried | otherwise a version with a gap could never go live |
+| LLM | provider interface; **OpenAI default** (`LLM_PROVIDER`), Claude adapter included; structured output; temperature 0 | the brief asks for both |
+| Files | `local` and `s3` drivers behind one interface; uploads via signed URL | the same code works locally and deployed |
+
+## Tests
+
+```sh
+pnpm install
+pnpm turbo run build lint test     # unit + integration, every package (needs Postgres and Redis for the integration tests: docker compose up -d postgres redis)
+pnpm e2e                           # real API + worker processes: restarts, SIGKILL, FLUSHALL, versions (mock LLM)
+pnpm ui                            # Playwright/Chromium against the running stack (scripts/up.sh with no API key; first: pnpm --filter @app/ui-smoke install:browser)
+scripts/chaos-docker.sh            # kill/restart worker and Redis in the real containers
+```
+
+I tested what is most likely to break: the evidence validator (hallucinated, paraphrased, mis-formatted values), the claim/lease/sweeper logic and the idempotent write, upload verification and signed URLs, role checks on every route, the carry-over rules, and the review screen's states. A test fails if `openapi.json` is stale, if a route is undocumented, or if its documented role differs from the one enforced. The integration tests use real Postgres and Redis, not mocks.
+
+## Deployment
+
+Not deployed (no live link). `documents/deployment.md` has the steps for Railway (all services) or Railway + Vercel. The constraints that matter: services that don't share a disk **must use `STORAGE_DRIVER=s3`**; the browser must see the web app and `/api` as **one origin** (cookies); `COOKIE_SECURE=true` over HTTPS.
+
+## What I cut, and what next
+
+Cut deliberately:
+- **No live deployment, CI pipeline, or Terraform.** The images and compose file are the deliverable; the deployment doc is untested against Railway.
+- **S3 and Claude paths are verified only with fakes/offline signing**, not against a real bucket or a live Claude call. OpenAI was run live (see below).
+- **No login rate limiting, no user management or sign-up, no concurrent-reviewer locking** (two reviewers can both act; the last review wins and the history is kept).
+- **No OCR** (a scanned PDF fails visibly with "no extractable text").
+- Auto-approve for identical documents; carrying a "confirmed missing" gap when the text around it is provably unchanged; comparing against the last *live* version rather than the previous one.
+
+Quality note: I ran `gpt-4o-mini` live. My first prompt left 7 of 16 fields as gaps and picked the *Bill To* company as vendor; per-field hints, a rule that reformatting a value is fine but quotes are verbatim, a worked example, and temperature 0 fixed it on the samples (15 of 16 fields correct, the 16th genuinely absent). That is three small documents, not a benchmark; re-check quality when changing model or document types.
+
+## At 10,000 documents
+
+- **List/search:** keyset pagination and server-side filters ("needs review") with indexes; today it is offset-based and the UI sorts one page.
+- **Progress counts** are computed per request with a lateral join; at scale keep per-version counters updated in the review transaction.
+- **`parsed_text` and files:** move parsed text to object storage; S3 only (no shared disk); lifecycle rules for old versions.
+- **Queue and workers:** scale workers horizontally (the claim already makes that safe); per-provider rate limiting and backoff on 429s; batch/cheaper-model routing; per-tenant concurrency. The sweeper's republish scan needs an index on `(status, updated_at)` and a cursor.
+- **Redis** with persistence is a latency optimisation, not a requirement, since Postgres is the source of truth.
+- **`audit_log` and `extraction_runs`** grow fastest: partition by month and archive; compress stored prompts (they repeat the document).
+- **Updates:** replace polling with SSE or websockets once many users watch many documents.
+- **Auth:** a real identity provider, rate limiting and lockout.

@@ -15,7 +15,7 @@ x-backend-env: &backend-env
   STORAGE_LOCAL_DIR: /data/uploads
   STORAGE_SIGNING_SECRET: ${STORAGE_SIGNING_SECRET:?set STORAGE_SIGNING_SECRET in .env}
   # What the browser uses to reach the API: through the web container's /api proxy.
-  STORAGE_PUBLIC_BASE_URL: ${PUBLIC_URL:-http://localhost:8080}/api
+  STORAGE_PUBLIC_BASE_URL: ${PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}/api
   S3_BUCKET: ${S3_BUCKET:-}
   S3_REGION: ${S3_REGION:-us-east-1}
   S3_ENDPOINT: ${S3_ENDPOINT:-}
@@ -39,7 +39,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-app}
       PGDATA: /var/lib/postgresql/data
-    ports: ["5433:5432"]
+    ports: ["${POSTGRES_PORT:-5433}:5432"]
     volumes:
       - ./data/postgres/pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -51,7 +51,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    ports: ["6380:6379"]
+    ports: ["${REDIS_PORT:-6380}:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -83,10 +83,10 @@ services:
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       # The browser reaches the API at /api, so the refresh cookie's path starts with /api.
       COOKIE_PATH_PREFIX: /api
-      ALLOWED_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
       UPLOAD_URL_TTL_SECONDS: ${UPLOAD_URL_TTL_SECONDS:-900}
-    ports: ["3000:3000"]
+    ports: ["${API_PORT:-3000}:3000"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -146,7 +146,7 @@ services:
   web:
     build: { context: ., dockerfile: docker/web.Dockerfile }
     restart: unless-stopped
-    ports: ["8080:80"]
+    ports: ["${WEB_PORT:-8080}:80"]
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
@@ -160,3 +160,6 @@ services:
     profiles: ["mock"]
     build: { context: ., dockerfile: docker/mock-llm.Dockerfile }
     restart: unless-stopped
+    environment:
+      # Makes answers slow on purpose, so a test can interrupt an extraction half way (scripts/chaos-docker.sh).
+      DELAY_MS: ${MOCK_LLM_DELAY_MS:-0}

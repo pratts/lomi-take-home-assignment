@@ -6,11 +6,9 @@
 # to end up extracted exactly once. The test documents are deleted afterwards. Needs `scripts/up.sh` running.
 # NOTE: uses whatever LLM .env configures; with a real key that is a few cheap calls.
 set -uo pipefail
-cd "$(dirname "$0")/.."
-set -a; . ./.env; set +a
-export DOCKER_UID="${DOCKER_UID:-$(id -u)}" DOCKER_GID="${DOCKER_GID:-$(id -g)}"
-BASE="${PUBLIC_URL:-http://localhost:8080}"; API="$BASE/api"; JAR="$(mktemp)"; FAILED=0
-db() { docker compose exec -T postgres psql -U "${POSTGRES_USER:-app}" -d "${POSTGRES_DB:-app}" -Atc "$1"; }
+. "$(dirname "$0")/lib/stack.sh"
+BASE="$WEB_URL"; API="$BASE/api"; JAR="$(mktemp)"; FAILED=0
+db() { dc exec -T postgres psql -U "${POSTGRES_USER:-app}" -d "${POSTGRES_DB:-app}" -Atc "$1"; }
 ok() { echo "  PASS  $1"; }; bad() { echo "  FAIL  $1"; FAILED=1; }
 
 curl -s -c "$JAR" -o /dev/null -X POST "$API/auth/login" -H 'content-type: application/json' -H "Origin: $BASE" \
@@ -34,21 +32,21 @@ begin() { echo; echo "== $1"; }
 
 begin "1. worker killed (SIGKILL) mid-extraction"
 V=$(upload "kill"); wait_for "$V" extracting 30 && ok "extraction started" || bad "extraction did not start"
-docker compose kill worker >/dev/null 2>&1; ok "worker killed while status is '$(status "$V")'"
-docker compose up -d worker >/dev/null 2>&1; echo "  (worker restarted; recovery waits for the old lease to expire: up to ${EXTRACTION_LEASE_SECONDS:-30}s)"; check_done "$V"
+dc kill worker >/dev/null 2>&1; ok "worker killed while status is '$(status "$V")'"
+dc up -d worker >/dev/null 2>&1; echo "  (worker restarted; recovery waits for the old lease to expire: up to ${EXTRACTION_LEASE_SECONDS:-30}s)"; check_done "$V"
 
 begin "2. docker compose restart worker mid-extraction"
 V=$(upload "restart"); wait_for "$V" extracting 30 && ok "extraction started" || bad "extraction did not start"
-docker compose restart worker >/dev/null 2>&1; check_done "$V"
+dc restart worker >/dev/null 2>&1; check_done "$V"
 
 begin "3. FLUSHALL on Redis + worker killed mid-extraction"
 V=$(upload "flush+kill"); wait_for "$V" extracting 30 && ok "extraction started" || bad "extraction did not start"
-docker compose exec -T redis redis-cli flushall >/dev/null; docker compose kill worker >/dev/null 2>&1; ok "Redis flushed and worker killed"
-docker compose up -d worker >/dev/null 2>&1; check_done "$V"
+dc exec -T redis redis-cli flushall >/dev/null; dc kill worker >/dev/null 2>&1; ok "Redis flushed and worker killed"
+dc up -d worker >/dev/null 2>&1; check_done "$V"
 
 begin "4. Redis container restarted mid-extraction"
 V=$(upload "redis-restart"); wait_for "$V" extracting 30 && ok "extraction started" || bad "extraction did not start"
-docker compose restart redis >/dev/null 2>&1; check_done "$V"
+dc restart redis >/dev/null 2>&1; check_done "$V"
 
 begin "cleanup"
 # Test documents are recognised by their title, so this also removes leftovers from an interrupted earlier run.

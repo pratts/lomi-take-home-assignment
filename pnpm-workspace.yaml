@@ -5,3 +5,4 @@ packages:
   - "documents/scripts"
   - "tests/e2e"
   - "tests/mock-llm"
+  - "tests/ui"

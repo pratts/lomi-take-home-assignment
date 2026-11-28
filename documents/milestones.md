@@ -81,8 +81,9 @@ Then versions and carry-over:
 - Not done from a true clean machine: the images were built and run on this machine with its Docker cache; M7 should repeat from a fresh clone.
 
 ## M7. Docs, e2e, hardening
-- [ ] New root README (description, deployment, code structure, DB structure, milestones, risks); move the brief to `documents/assignment-brief.md`
-- [ ] `tests/e2e` cross-service suite; Playwright smoke test
-- [ ] Dockerfile per service; one-command `docker compose up` runs migrations and seeds
-- [ ] Deployment notes (Railway + Vercel or Railway), "what changes at 10,000 documents"
-- Cut first if short on time: S3 adapter polish, Playwright, Claude adapter.
+- [x] New root README (run it, what to click, architecture, layout, data model, Redis/Postgres line, versions, decisions, tests, cuts, 10,000 documents); brief moved to `documents/assignment-brief.md`
+- [x] `tests/e2e` cross-service suite (done in M4/M6); Playwright smoke test in real Chromium (`tests/ui`, 10 journeys)
+- [x] Dockerfile per service; one-command `docker compose up` runs migrations and seeds (done in M6; M7 re-verified from a fresh copy with `--no-cache` builds, on isolated ports)
+- [x] Deployment guide (`documents/deployment.md`, written but not executed); nginx upstream/DNS made configurable for it; "what changes at 10,000 documents" in the README
+- Hardening found while testing: configurable host ports, one shared stack script (`scripts/lib/stack.sh`) so every compose call has identical settings, and a guard against running two stacks on the same ports (see below).
+- Not done: CI pipeline, live deployment, S3 and Claude verified against real services.

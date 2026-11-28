@@ -12,6 +12,13 @@ set -a; . ./.env; set +a
 
 if command -v pnpm >/dev/null 2>&1; then PNPM=(pnpm); else PNPM=(npx --yes pnpm@9.15.0); fi
 
+# The Docker app containers (api/worker) and this script would both consume the same queue and database.
+if [ "${ALLOW_SHARED_STACK:-0}" != 1 ] && docker compose ps --status running --services 2>/dev/null | grep -qE '^(api|worker)$'; then
+  echo "The Docker stack (api/worker containers) is running and shares this script's Postgres and Redis." >&2
+  echo "Stop it first with scripts/down.sh (or set ALLOW_SHARED_STACK=1 to ignore this)." >&2
+  exit 1
+fi
+
 echo "==> Starting Postgres and Redis"
 docker compose up -d postgres redis >/dev/null
 for svc in postgres redis; do

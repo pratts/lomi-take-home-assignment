@@ -1,7 +1,7 @@
 # Technical Draft
 
 Status: approved plan, pre-implementation. Source of truth for design decisions; update it when a decision changes.
-Problem statement: see the root `README.md` (assignment brief) and `jd.md`.
+Problem statement: see `documents/assignment-brief.md` (the assignment brief) and `jd.md`.
 
 ## 1. Principles
 
