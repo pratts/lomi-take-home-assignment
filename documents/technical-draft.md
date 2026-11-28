@@ -2,9 +2,28 @@
 
 This is the deep dive behind the [README](../README.md): how the system is put together and **why**. The README is the place to start; read this when you want the reasoning, the exact rules, or the limits.
 
-The assignment itself is in [assignment-brief.md](assignment-brief.md). Task history is in [milestones.md](milestones.md); ideas not built are in [future-tasks.md](future-tasks.md); deploying is in [deployment.md](deployment.md).
+Related documents:
 
-**Contents:** [1 Principles](#1-principles) · [2 Stack](#2-stack) · [3 Repository layout](#3-repository-layout) · [4 Roles and authentication](#4-roles-and-authentication) · [5 The API](#5-the-api) · [6 Storage and uploads](#6-storage-and-uploads) · [7 Extraction](#7-extraction) · [8 Versions and carry-over](#8-versions-and-carry-over) · [9 Database](#9-database) · [10 Docker](#10-docker) · [11 Frontend](#11-frontend) · [12 Configuration](#12-configuration) · [13 Known limits](#13-known-limits)
+- [assignment-brief.md](assignment-brief.md): the assignment itself
+- [milestones.md](milestones.md): task history
+- [future-tasks.md](future-tasks.md): ideas not built
+- [deployment.md](deployment.md): deploying it
+
+**Contents**
+
+1. [Principles](#1-principles)
+2. [Stack](#2-stack)
+3. [Repository layout](#3-repository-layout)
+4. [Roles and authentication](#4-roles-and-authentication)
+5. [The API](#5-the-api)
+6. [Storage and uploads](#6-storage-and-uploads)
+7. [Extraction](#7-extraction)
+8. [Versions and carry-over](#8-versions-and-carry-over)
+9. [Database](#9-database)
+10. [Docker](#10-docker)
+11. [Frontend](#11-frontend)
+12. [Configuration](#12-configuration)
+13. [Known limits](#13-known-limits)
 
 ---
 

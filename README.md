@@ -8,11 +8,28 @@ scripts/up.sh          # needs Docker. About a minute. Then open http://localhos
 
 Sign in as `reviewer@example.com`, `creator@example.com` or `reader@example.com`. The password is printed on the first run and kept in `.env` as `SEED_USER_PASSWORD`.
 
-**Where to read more:** [technical design](documents/technical-draft.md) (the reasoning and exact rules) · [deployment guide](documents/deployment.md) · [milestones](documents/milestones.md) · [future ideas](documents/future-tasks.md) · [the original assignment](documents/assignment-brief.md)
+**More documents**
 
-- [Run it](#run-it) · [What to click first](#what-to-click-first) · [How it works](#how-it-works) · [Repository layout](#repository-layout) · [Data model](#data-model)
-- [Extraction and failure handling](#extraction-and-failure-handling) · [Versions and carry-over](#versions-and-carry-over) · [Decisions the brief left open](#decisions-the-brief-left-open)
-- [Tests](#tests) · [Deployment](#deployment) · [What I cut, and what next](#what-i-cut-and-what-next) · [At 10,000 documents](#at-10000-documents)
+- [Technical design](documents/technical-draft.md): the reasoning and the exact rules
+- [Deployment guide](documents/deployment.md): Railway, or Railway plus Vercel
+- [Milestones](documents/milestones.md): what was built, in order
+- [Future ideas](documents/future-tasks.md): what was left out
+- [The original assignment](documents/assignment-brief.md)
+
+**On this page**
+
+- [Run it](#run-it)
+- [What to click first](#what-to-click-first)
+- [How it works](#how-it-works)
+- [Repository layout](#repository-layout)
+- [Data model](#data-model)
+- [Extraction and failure handling](#extraction-and-failure-handling)
+- [Versions and carry-over](#versions-and-carry-over)
+- [Decisions the brief left open](#decisions-the-brief-left-open)
+- [Tests](#tests)
+- [Deployment](#deployment)
+- [What I cut, and what next](#what-i-cut-and-what-next)
+- [At 10,000 documents](#at-10000-documents)
 
 ## Run it
 
