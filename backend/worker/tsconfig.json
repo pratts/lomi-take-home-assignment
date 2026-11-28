@@ -1,0 +1,6 @@
+{
+  "extends": "../packages/config/tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src", "module": "nodenext", "moduleResolution": "nodenext", "experimentalDecorators": true, "emitDecoratorMetadata": true },
+  "include": ["src"],
+  "exclude": ["src/**/*.spec.ts"]
+}

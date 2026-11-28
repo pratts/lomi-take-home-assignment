@@ -32,11 +32,11 @@ Mark tasks `[x]` as they are completed.
 - Tests: wrong type, oversize, size mismatch, expired signature, adapter contract test on both drivers.
 
 ## M3. Extraction pipeline
-- [ ] Worker app, `PdfTextExtractor` (`unpdf`), text normalizer
-- [ ] `LlmProvider` interface, OpenAI adapter (default), Claude adapter
-- [ ] `EvidenceValidator`; gaps with reasons
-- [ ] Store `parsed_text`, `extraction_runs` (prompt, raw response)
-- [ ] Status transitions `queued -> extracting -> extracted | failed`; retry endpoint
+- [x] Worker app, `PdfTextExtractor` (`unpdf`), text normalizer
+- [x] `LlmProvider` interface, OpenAI adapter (default), Claude adapter
+- [x] `EvidenceValidator`; gaps with reasons
+- [x] Store `parsed_text`, `extraction_runs` (prompt, raw response)
+- [x] Status transitions `queued -> extracting -> extracted | failed`; retry endpoint (`POST /versions/:id/retry`, reviewer+)
 - Tests (fake LLM in CI): hallucinated evidence becomes a gap, LLM error becomes `failed`, double run creates no duplicates.
 
 ## M4. Resilience

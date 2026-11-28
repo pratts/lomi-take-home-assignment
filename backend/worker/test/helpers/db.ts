@@ -1,0 +1,11 @@
+import type { PrismaClient } from "@app/db";
+
+export async function resetDb(prisma: PrismaClient): Promise<void> {
+  await prisma.review.deleteMany();
+  await prisma.extractedValue.deleteMany();
+  await prisma.extractionRun.deleteMany();
+  await prisma.extractionJob.deleteMany();
+  await prisma.document.updateMany({ data: { liveVersionId: null, latestVersionId: null } });
+  await prisma.documentVersion.deleteMany();
+  await prisma.document.deleteMany();
+}

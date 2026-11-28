@@ -14,10 +14,11 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/configure-app";
 import { FixtureSeeder } from "../src/documents/fixture-seeder";
 import { UploadExpirySweeper } from "../src/documents/upload-expiry.sweeper";
+import { ensureDatabase, testDatabaseUrl, testRedisUrl } from "./helpers/env";
 import { resetDb } from "./helpers/db";
 
-const url = process.env.TEST_DATABASE_URL;
-const redisUrl = process.env.TEST_REDIS_URL ?? "redis://localhost:6379/15";
+const url = testDatabaseUrl;
+const redisUrl = testRedisUrl;
 const PASSWORD = "correct-horse-battery";
 const FIXTURES = resolve(__dirname, "../../../fixtures");
 const invoiceV1 = readFileSync(join(FIXTURES, "documents/invoice-001.pdf"));
@@ -42,6 +43,7 @@ describe.skipIf(!url)("uploads & ingestion (integration: Postgres + Redis + loca
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    await ensureDatabase(url!);
     execSync("pnpm exec prisma migrate deploy", { cwd: resolve(__dirname, "../../packages/db"), env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
     prisma = new PrismaClient({ datasources: { db: { url } } });
     redis = new IORedis(redisUrl, { maxRetriesPerRequest: null });

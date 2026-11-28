@@ -6,6 +6,7 @@ import { configureApp } from "../src/configure-app";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient, Role, hashPassword } from "@app/db";
+import { ensureDatabase, testDatabaseUrl } from "./helpers/env";
 import { AppModule } from "../src/app.module";
 import { MinRole } from "../src/auth/decorators/min-role";
 
@@ -18,7 +19,7 @@ class ProbeController {
   @Get("undeclared") undeclared() { return { ok: true }; }
 }
 
-const url = process.env.TEST_DATABASE_URL;
+const url = testDatabaseUrl;
 const PASSWORD = "correct-horse-battery";
 
 describe.skipIf(!url)("auth (integration, real Postgres)", () => {
@@ -28,6 +29,7 @@ describe.skipIf(!url)("auth (integration, real Postgres)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
+    await ensureDatabase(url!);
     execSync("pnpm exec prisma migrate deploy", { cwd: resolve(__dirname, "../../packages/db"), env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
     prisma = new PrismaClient({ datasources: { db: { url } } });
     const ref = await Test.createTestingModule({ imports: [AppModule], controllers: [ProbeController] }).compile();

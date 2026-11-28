@@ -138,6 +138,7 @@ model ExtractionRun {
   model       String
   prompt      String
   rawResponse String?  @map("raw_response")
+  error       String?
   createdAt   DateTime @default(now()) @map("created_at")
 
   version DocumentVersion @relation(fields: [versionId], references: [id])
@@ -154,6 +155,9 @@ model ExtractedValue {
   value        String?
   evidence     String?
   evidenceHash String?  @map("evidence_hash")
+  // Character offsets of the evidence inside document_versions.parsed_text (for highlighting).
+  evidenceStart Int?    @map("evidence_start")
+  evidenceEnd   Int?    @map("evidence_end")
   isGap        Boolean  @default(false) @map("is_gap")
   gapReason    String?  @map("gap_reason")
   prevValueId  String?  @map("prev_value_id") @db.Uuid

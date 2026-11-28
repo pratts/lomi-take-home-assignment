@@ -63,7 +63,7 @@ Roles are hierarchical: `creator` can also review and read; `reviewer` can also 
 | Endpoint | Minimum role |
 |---|---|
 | `POST /documents`, `POST /documents/:id/versions` (multipart), `POST /uploads`, `POST /documents/:id/uploads`, `POST /versions/:id/complete` | creator |
-| `POST /values/:id/review`, retry extraction | reviewer |
+| `POST /values/:id/review`, `POST /versions/:id/retry` | reviewer |
 | `GET /documents`, `GET /documents/:id`, `GET /documents/:id/progress`, version history | read_only |
 | `POST /auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me` | public / authenticated |
 
@@ -122,10 +122,15 @@ Deployment constraint: Railway volumes attach to a single service, so the API an
 - Per document, extraction jobs run one at a time. A version that arrives while the previous is still extracting is queued (carry-over needs the previous version's values to be final).
 
 ### Extraction and evidence
-1. Parse text of version N and store it (`parsed_text`), so validation and the review UI always use version N's text.
-2. Send text + the document type's expected fields to the LLM with structured output.
-3. For each value, validate the quoted evidence appears verbatim in version N's normalized text. If not, store a gap (`value=null`, reason). A field the LLM cannot find is also a gap with a reason.
-4. Store prompt and raw response per run (`extraction_runs`). Temperature 0.
+Worker flow per job (`ExtractionOrchestrator`): claim -> read file -> parse text -> store `parsed_text` -> build prompt -> LLM call -> parse reply -> validate evidence -> save values. Each step is its own class (`JobClaimer`, `PdfTextExtractor`, `PromptBuilder`, `LlmProvider`, `parseLlmResponse`, `EvidenceValidator`, `ExtractionWriter`).
+
+- **Claim:** one atomic `UPDATE ... WHERE status='queued' OR (status='running' AND lease_until < now()) RETURNING`, so duplicate deliveries and concurrent workers cannot both run a version. The job gets a lease (`EXTRACTION_LEASE_SECONDS`) and the version goes `extracting`.
+- **Parsing:** `unpdf`. The text is stored on the version before the LLM call, so validation and the review UI always use that version's own text. No text, unreadable PDF, or text over `MAX_PARSED_TEXT_CHARS` fails the version with a reason.
+- **Prompt:** the document is wrapped in `<document>` delimiters, declared untrusted data, and cannot close its own delimiter. The model must return one entry per field: `value`, a verbatim `evidence` quote, or null plus a `reason`. Structured output (JSON schema) is used on both providers; Claude uses `output_config.format` (not forced tool use) and sends no sampling parameters; OpenAI sends `temperature` only if `LLM_TEMPERATURE` is set.
+- **Validation (the hallucination defence):** the quote must occur in the version's parsed text after normalization (NFKC, typographic quotes/dashes folded, whitespace collapsed, case preserved). The stored evidence is the original passage from the document, with `evidence_start/end` offsets into `parsed_text` for highlighting. A value becomes a **gap** (`value=null`, with a reason) when: the model gave no value, no evidence, evidence not in the document, a value not in the declared format (ISO date, plain number), or a number whose digits are not in the quoted evidence. Nothing is guessed. Extra or duplicate model entries are ignored; missing ones become gaps.
+- **Persistence:** `ExtractionWriter.complete` flips the version `extracting -> extracted`, inserts values (`skipDuplicates`) and marks the job `succeeded` in one transaction. If the version is no longer `extracting` it writes nothing, so a stale worker can neither duplicate values nor overwrite a finished version.
+- **Debuggability:** every attempt writes an `extraction_runs` row with the full prompt, the raw reply and any error (API keys are redacted from stored errors).
+- **Failure is a state:** any error marks the version and job `failed` with the reason. `POST /versions/:id/retry` (reviewer+) re-queues a failed version; any other status returns 409.
 
 ## 8. Versions, "live", and carry-over
 
@@ -142,8 +147,8 @@ Deployment constraint: Railway volumes attach to a single service, so the API an
 - `documents(id, type, title, live_version_id, latest_version_id, created_by)`
 - `document_versions(id, document_id, version_no, filename, file_key, upload_expires_at, size_bytes, sha256, upload_status, text_hash, parsed_text, status, error, uploaded_by, created_at)`
 - `extraction_jobs(id, version_id, status, attempts, lease_until, error)`
-- `extraction_runs(id, version_id, provider, model, prompt, raw_response, created_at)`
-- `extracted_values(id, version_id, field, value, evidence, evidence_hash, is_gap, gap_reason, prev_value_id, UNIQUE(version_id, field))`: immutable after extraction.
+- `extraction_runs(id, version_id, provider, model, prompt, raw_response, error, created_at)`
+- `extracted_values(id, version_id, field, value, evidence, evidence_hash, evidence_start, evidence_end, is_gap, gap_reason, prev_value_id, UNIQUE(version_id, field))`: immutable after extraction.
 - `reviews(id, version_id, value_id, reviewer_id, action, corrected_value, note, carried_from_review_id, created_at)`: append-only, per value, with a composite FK so the value must belong to `version_id`. Effective review = latest row per value. A correction never overwrites the extracted value.
 - `audit_log(id, actor_id, action, entity, entity_id, payload, at)`: append-only.
 
@@ -151,7 +156,7 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 
 ## 10. Configuration (env)
 
-`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `COOKIE_PATH_PREFIX`, `ALLOWED_ORIGINS`, `SEED_USER_PASSWORD`, `TEST_DATABASE_URL`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
+`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `COOKIE_PATH_PREFIX`, `ALLOWED_ORIGINS`, `SEED_USER_PASSWORD`, `TEST_DATABASE_URL`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `LLM_TEMPERATURE` (optional), `LLM_TIMEOUT_MS`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `WORKER_CONCURRENCY`, `EXTRACTION_LEASE_SECONDS`, `MAX_PARSED_TEXT_CHARS`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
 
 ## 11. Known risks
 
@@ -165,7 +170,10 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 - Local storage cannot be shared across Railway services (section 6).
 - Concurrent reviewers are not coordinated.
 - No login rate limiting or lockout yet.
-- Integration tests need a `TEST_DATABASE_URL` database (`CREATE DATABASE app_test`); they are skipped when it is unset.
+- Integration tests need `TEST_DATABASE_URL` (the server; each package creates and uses its own database, e.g. `app_test_api`, `app_test_worker`) and a Redis (`TEST_REDIS_URL`, DB 14 for api, 15 for worker). They are skipped when `TEST_DATABASE_URL` is unset.
+- The worker compiles with `module: nodenext` because `unpdf` is ESM-only; it needs Node >= 22.12 (`require` of ESM).
+- Not yet verified against live providers (no API key in the dev environment): the OpenAI/Claude adapters are covered by request/response-shape tests with fake clients only. Confirm `OPENAI_MODEL` / `ANTHROPIC_MODEL` ids and run one real extraction before relying on them.
+- The worker does not heartbeat its lease; a very slow LLM call longer than `EXTRACTION_LEASE_SECONDS` could be re-claimed (M4 adds the sweeper and the single-writer guard already prevents duplicate values).
 - Host ports 5433 (Postgres) and 6380 (Redis) are used to avoid clashing with local installs on 5432/6379.
 - Relative paths in `.env` (`./data/uploads`, `./fixtures`) are relative to the repo root; run CLIs from there or use absolute paths (Docker will).
 - A rejected version keeps `status=queued`; consumers must read `upload_status` first (the API will expose a derived status in M5).
