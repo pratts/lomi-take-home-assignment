@@ -5,8 +5,8 @@
 # Provides: the .env values, DOCKER_UID/DOCKER_GID, `dc` (docker compose with the right profile), WEB_URL, USING_MOCK.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
-[ -f .env ] || { echo "Missing .env: copy .env.example to .env and fill it in" >&2; exit 1; }
-set -a; . ./.env; set +a
+
+. "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 # Containers run as you, so files they create under ./data are yours (not root's).
 export DOCKER_UID="$(id -u)" DOCKER_GID="$(id -g)"

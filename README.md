@@ -1,192 +1,196 @@
-# Document review: PDF in, LLM extraction, human review, versions
+# Document review
 
-Upload a PDF (invoice, lease, market report). An LLM extracts a fixed set of fields, **each with the exact passage it came from**. A reviewer checks every value against its quote and approves or corrects it. When a revised document arrives, only the values whose evidence changed need review again.
+Upload a PDF (invoice, lease, market report). An LLM extracts a fixed set of fields, **each with the exact passage it came from**. A reviewer checks every value against its quote and approves or corrects it. When a revised document arrives, **only the values whose source changed need review again**.
 
-The assignment brief is in [`documents/assignment-brief.md`](documents/assignment-brief.md); design notes and the reasoning behind each choice are in [`documents/technical-draft.md`](documents/technical-draft.md).
+```sh
+scripts/up.sh          # needs Docker. About a minute. Then open http://localhost:8080
+```
+
+Sign in as `reviewer@example.com`, `creator@example.com` or `reader@example.com`. The password is printed on the first run and kept in `.env` as `SEED_USER_PASSWORD`.
+
+**Where to read more:** [technical design](documents/technical-draft.md) (the reasoning and exact rules) · [deployment guide](documents/deployment.md) · [milestones](documents/milestones.md) · [future ideas](documents/future-tasks.md) · [the original assignment](documents/assignment-brief.md)
 
 - [Run it](#run-it) · [What to click first](#what-to-click-first) · [How it works](#how-it-works) · [Repository layout](#repository-layout) · [Data model](#data-model)
-- [Extraction: what lives in Redis, what lives in Postgres](#extraction-what-lives-in-redis-what-lives-in-postgres) · [Versions and carry-over](#versions-and-carry-over)
-- [Decisions the brief left open](#decisions-the-brief-left-open) · [Tests](#tests) · [Deployment](#deployment) · [What I cut, and what next](#what-i-cut-and-what-next) · [At 10,000 documents](#at-10000-documents)
+- [Extraction and failure handling](#extraction-and-failure-handling) · [Versions and carry-over](#versions-and-carry-over) · [Decisions the brief left open](#decisions-the-brief-left-open)
+- [Tests](#tests) · [Deployment](#deployment) · [What I cut, and what next](#what-i-cut-and-what-next) · [At 10,000 documents](#at-10000-documents)
 
 ## Run it
 
-You need Docker (with Compose). Nothing else.
+You need Docker with Compose, and nothing else.
 
 ```sh
-cp .env.example .env
-# edit .env: set POSTGRES_PASSWORD, JWT_SECRET, STORAGE_SIGNING_SECRET, SEED_USER_PASSWORD
-#   (JWT_SECRET and STORAGE_SIGNING_SECRET need 32+ characters, e.g. `openssl rand -hex 24`)
-# optional: OPENAI_API_KEY and OPENAI_MODEL for real extraction
-
-scripts/up.sh          # builds the images and starts everything, then prints the URL
+scripts/up.sh
 ```
 
-Open **http://localhost:8080**. `docker compose up` works too when `OPENAI_API_KEY` and `OPENAI_MODEL` are set; `scripts/up.sh` additionally runs the containers as your user (so `./data` stays yours) and, **when there is no API key, starts a free local mock LLM** whose answers come from simple rules, not a model. The mock is for clicking around without a key; it is not a quality reference.
+On the first run this creates `.env` with random secrets (there is nothing to edit), builds the images, starts everything, and prints the URL. It took **78 seconds** from an empty checkout on my laptop (about 52 s building, 26 s starting), with Docker's base images already downloaded; downloading them for the first time adds to that, depending on your connection.
 
-It starts, in order: Postgres and Redis; a one-shot `migrate` (migrations + demo users); `api`, `worker`, `web`; and a one-shot `seed` that uploads version 1 of the three sample documents from `fixtures/` (extraction begins at once).
+It starts, in order: Postgres and Redis; a one-shot `migrate` (database setup and the demo users); `api`, `worker` and `web`; and a one-shot `seed` that uploads version 1 of the three sample documents from `fixtures/`, whose extraction begins at once.
 
-| Command | Does |
+**Real extraction.** With no API key in `.env`, `scripts/up.sh` starts a free local **mock** model whose answers come from simple rules. That is enough to click around, but it is not a quality reference. To use OpenAI, add your key to `.env` and apply it:
+
+```sh
+# in .env:  OPENAI_API_KEY=sk-...        (OPENAI_MODEL is already set; check it exists for your account)
+scripts/up.sh worker
+```
+
+To use Claude instead, set `LLM_PROVIDER=claude`, `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`.
+
+| Command | What it does |
 |---|---|
-| `scripts/up.sh [service...]` | start everything, or just the named services (`redis`, `postgres`, `worker`, ...) |
-| `scripts/down.sh [service...]` | stop and remove (data in `./data` is kept) |
-| `scripts/dev.sh` | run API, worker and Vite on your machine (hot reload) with only Postgres/Redis in Docker |
-| `scripts/chaos-docker.sh` | kill and restart the worker and Redis mid-extraction and check that it recovers |
+| `scripts/up.sh [service...]` | start everything, or just the named services (`worker`, `redis`, ...) |
+| `scripts/down.sh [service...]` | stop and remove the containers (your data in `./data` is kept) |
+| `scripts/dev.sh` | run API, worker and web on your machine with hot reload; only Postgres and Redis use Docker |
+| `scripts/chaos-docker.sh` | kill and restart the worker and Redis mid-extraction and check that it recovers. It uses your configured model, so with a real key it makes a few cheap calls; it deletes its own test documents |
 
-Host ports are 8080 (web), 3000 (API), 5433 (Postgres), 6380 (Redis); change them with `WEB_PORT`, `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT` in `.env` if something else uses them. Don't run `scripts/dev.sh` and the Docker stack at the same time: they share the database and queue ports, and the scripts will refuse to.
-
-Demo users (password = `SEED_USER_PASSWORD`): `creator@example.com`, `reviewer@example.com`, `reader@example.com`. Add more with `documents/scripts/create-user.ts` (there is no sign-up).
+- **Ports:** 8080 (web), 3000 (API), 5433 (Postgres), 6380 (Redis). If one is taken, set `WEB_PORT`, `API_PORT`, `POSTGRES_PORT` or `REDIS_PORT` in `.env`.
+- **Don't run `scripts/dev.sh` and the Docker stack together.** They share the database and queue ports, so their workers would compete for the same jobs. The scripts refuse to start in that case.
+- **Plain `docker compose up`** also works once `.env` exists and has `OPENAI_API_KEY` and `OPENAI_MODEL`. `scripts/up.sh` is the easier route: it also creates `.env`, starts the mock model when needed, and runs the containers as you so files in `./data` stay yours.
+- **More users:** there is no sign-up. See [technical design, section 4](documents/technical-draft.md#4-roles-and-authentication) for the one-line command.
 
 ## What to click first
 
-1. Sign in as **reviewer**. The list is sorted by what needs a human: the three sample documents are at the top under "to review".
-2. Open the **invoice**. Each value sits beside the exact quote it came from; click a value and the quote lights up in the source text on the right. Approve the values, **Correct** one (the original stays visible beside your correction), and when the last one is reviewed the version goes **live**.
-3. Sign in as **creator**, open the invoice, **Upload new version**, choose `fixtures/documents/invoice-001.v2.pdf`. The page says *"Compared with v1: 2 changed, 3 carried over"*. Sign in as reviewer again: only `due_date` and `total_amount` need review, each showing what it was and how it had been reviewed. Review them and v2 replaces v1 as live; v1 stays readable.
-4. Sign in as **reader** (read-only): you can read everything and review nothing; opening `/upload` shows an access error with a button home.
-5. Try breaking it: `docker compose restart worker` or `docker compose kill worker` while a document is extracting, or `FLUSHALL` in Redis. Nothing is lost; the document finishes or is visibly retryable.
+1. Sign in as **reviewer**. The list puts what needs a person first: the sample documents are under "to review".
+2. Open the **invoice**. Each value sits beside the exact quote it came from. Click a value and its quote lights up in the source text on the right. **Approve** values, or **Correct** one (the original stays visible next to your correction). When the last value is reviewed, the version goes **live**.
+3. Sign in as **creator**, open the invoice, choose **Upload new version**, and pick `fixtures/documents/invoice-001.v2.pdf`. The page says *"Compared with v1: 2 changed, 3 carried over"*. Sign in as reviewer again: only `due_date` and `total_amount` need review, each showing what it was and how it had been reviewed. Review them and v2 replaces v1 as live. v1 stays readable.
+4. Sign in as **reader** (read-only). You can read everything and review nothing. Opening `/upload` shows an access error with a button back home.
+5. Try to break it: `docker compose restart worker` or `docker compose kill worker` while a document is extracting, or `FLUSHALL` in Redis. Nothing is lost; the document finishes, or it shows a clear failure with a retry button.
 
 ## How it works
 
 ```
- browser ──► web (nginx :8080) ──/api──► api (NestJS :3000) ──► Postgres  (system of record)
-                                             │                    ▲
-                                             └──► Redis (BullMQ) ─┤        files: local disk or S3
-                                                      │           │        (browser uploads straight to storage
-                                                      ▼           │         via a signed URL; bytes skip the API)
-                                                   worker ────────┘──► LLM (OpenAI or Claude)
+ browser ──► web (nginx :8080) ──/api──► api (NestJS :3000) ──► Postgres  (the system of record)
+                                             │                     ▲
+                                             └──► Redis (queue) ───┤        files: local disk, or S3
+                                                      │            │        (the browser uploads straight to storage
+                                                      ▼            │         with a signed URL; the bytes skip the API)
+                                                   worker ─────────┘──► LLM (OpenAI or Claude)
 ```
 
-1. **Upload.** The browser asks the API for a signed URL, `PUT`s the PDF straight to storage, then calls `complete`. The API verifies the bytes (it is a PDF, the declared size, the trailer), writes the version and a job row in **one transaction**, and only then tells Redis. `POST /documents` (multipart) exists too, as the brief describes. The upload never waits for the model.
-2. **Extract.** The worker claims the job, parses the PDF, stores the parsed text on the version, asks the model for the type's fields (structured output), and **validates every quote against that version's text**. A value whose quote is not in the document becomes a *gap* (value null, with a reason), never a guess.
-3. **Review.** A reviewer approves or corrects each value. Reviews are append-only; the extracted value is never edited.
-4. **Re-extract.** A new version is compared with the previous one; unchanged values keep their review.
+1. **Upload.** The browser asks the API for a signed URL, sends the PDF straight to storage, then says "done". The API checks the file, saves the version and a job in **one database transaction**, and only then tells Redis. The upload never waits for the model. (`POST /documents` with a multipart file also works, as the brief describes.)
+2. **Extract.** The worker claims the job, reads the PDF text, asks the model for the document type's fields, and **checks every quote against the text of that version**. A value whose quote is not really in the document becomes a *gap*: value empty, with a reason. Nothing is guessed.
+3. **Review.** A reviewer approves or corrects each value. Reviews are only ever added, never edited; the extracted value is never changed.
+4. **Revise.** A new version is compared with the previous one, and unchanged values keep their review.
 
-Roles (from the JWT, enforced on every endpoint and mirrored in the UI): **creator** can upload, review and read; **reviewer** can review and read; **read-only** can read. Auth is an httpOnly access cookie plus a rotating refresh cookie; the browser sees one origin (nginx proxies `/api`), so there is no CORS and CSRF is handled by `SameSite=Strict` plus an `Origin` check.
+**Who can do what.** *Creator*: upload, review, read. *Reviewer*: review, read. *Read-only*: read. The role comes from the login token, is checked on every endpoint, and is also reflected in the UI. Login uses an httpOnly cookie plus a rotating refresh cookie. The browser sees one origin (nginx forwards `/api`), so there is no CORS to configure.
 
 ## Repository layout
 
 ```
 backend/
-  api/            NestJS REST API: auth, uploads, reads, reviews, health  (+ openapi.json, generated)
-  worker/         NestJS BullMQ consumer: parse, LLM, validate, carry over, recover
-  packages/
-    contracts/    zod schemas and types shared by api and worker (the API contract)
-    db/           Prisma schema, migrations, seed, the "go live" rule
-    storage/      local-disk and S3 drivers behind one interface (signed upload URLs)
-    queue/        publishing extraction jobs (shared by api and worker)
-    logger/       pino to stdout and data/logs
-frontend/web/     React + Vite SPA. Imports NOTHING from backend/: it only reads backend/api/openapi.json
-tests/
-  e2e/            real API + worker processes, mock LLM: restarts, kills, FLUSHALL, versions
-  ui/             Playwright (real Chromium) against the running stack
-  mock-llm/       the free rule-based stand-in for the OpenAI API
-docker/           one Dockerfile per service + the nginx template
-documents/        design notes, milestones, deployment, the original brief, create-user script
-scripts/          up / down / dev / chaos-docker
-data/             postgres, uploads, logs (bind-mounted by compose)
+  api/            REST API (NestJS): login, uploads, reads, reviews. Also holds the generated openapi.json
+  worker/         extraction worker (NestJS + BullMQ): parse, ask the model, validate, carry over, recover
+  packages/       shared code: contracts (the API's types), db (schema, migrations), storage, queue, logger
+frontend/web/     React + Vite app. Imports nothing from backend/: it only reads backend/api/openapi.json
+tests/            e2e (real processes), ui (Playwright in a real browser), mock-llm (the free stand-in model)
+docker/           one Dockerfile per service, plus the nginx config template
+documents/        design notes, deployment guide, milestones, the original brief
+scripts/          up, down, dev, chaos-docker
+data/             Postgres files, uploads and logs (kept between runs)
 ```
 
-**Why this split.** The brief asks for Turborepo with pipelines that do something and leaves the boundaries to me. `backend` and `frontend` are separate trees that can be built, tested and deployed independently (a lint rule fails the build if the frontend imports backend code; the only link is the generated `openapi.json`, from which the web app generates its types). `contracts` is shared by `api` and `worker` so the two services cannot disagree about a shape. Each service has its own unit tests; cross-service behaviour lives in `tests/`. `turbo run build lint test` runs the lot.
+**Why this split.** The brief asks for a Turborepo whose tasks do something, and leaves the boundaries to me. `backend` and `frontend` are separate trees that build, test and deploy on their own: a lint rule fails the build if the frontend imports backend code, and the only link is the generated `openapi.json`, from which the web app builds its types. `contracts` is shared by `api` and `worker`, so the two cannot disagree about a data shape. Each package tests itself; behaviour across services is tested from `tests/`. `pnpm turbo run build lint test` runs everything.
 
 ## Data model
 
 ```
 documents ──< document_versions ──< extracted_values ──< reviews
-   │  live_version_id ─► a version             │  prev_value_id ─► the same field in the previous version
-   │  latest_version_id ─► a version           └─ UNIQUE (version_id, field)
-   └─ type, title                          document_versions ──< extraction_jobs, extraction_runs
-users ──< refresh_tokens       audit_log (append-only)
+   │ live_version_id  ► a version              │ prev_value_id ► the same field in the previous version
+   │ latest_version_id ► a version             └ one row per (version, field)
+document_versions ──< extraction_jobs, extraction_runs        users ──< refresh_tokens        audit_log
 ```
 
-| Table | Holds | Why it is shaped this way |
+| Table | Holds | Why it looks like this |
 |---|---|---|
-| `documents` | one logical document; `live_version_id`, `latest_version_id` | "live" and "newest" are different things: a version is live only once fully reviewed |
-| `document_versions` | file key, size, sha256, `parsed_text`, `text_hash`, `upload_status`, `status` | never deleted; carries the text its own evidence offsets refer to, so v1's review UI still works after v2 exists |
-| `extracted_values` | field, value, **evidence**, offsets, `evidence_hash`, gap + reason, `prev_value_id` | **immutable** after extraction; `UNIQUE(version_id, field)` makes a second run harmless |
-| `reviews` | value, **version**, reviewer, `approved / corrected / carried_over`, corrected value, note, `carried_from_review_id` | append-only; the newest row per value is the effective review; composite FK guarantees the value belongs to `version_id`; carry-over is just another review row with a pointer to its origin |
-| `extraction_jobs` | status, attempts, **lease**, error | the durable record of work; Redis is only told about it |
-| `extraction_runs` | full prompt, raw reply, provider, model, error per attempt | so any extraction can be debugged |
+| `documents` | one logical document, its `live_version_id` and `latest_version_id` | "live" and "newest" differ: a version is live only once fully reviewed |
+| `document_versions` | file, size, sha256, the parsed text, upload and extraction status | never deleted; keeps the text its own evidence refers to, so v1's screen still works after v2 exists |
+| `extracted_values` | field, value, **evidence**, offsets, evidence hash, gap and reason, link to the previous version's value | **immutable** after extraction; one row per field per version, so a second run is harmless |
+| `reviews` | which value and **version**, reviewer, approved / corrected / carried over, the corrected value, a note | append-only; the newest row per value is the effective one; carry-over is just another row pointing at the review it came from |
+| `extraction_jobs` | status, attempts, a lease, the error | the durable record of work; Redis is only told about it |
+| `extraction_runs` | the full prompt, the raw reply, the model, any error, per attempt | so any extraction can be debugged afterwards |
 | `audit_log` | who did what | logins, uploads, reviews, retries |
 
-## Extraction: what lives in Redis, what lives in Postgres
+## Extraction and failure handling
 
-**The line:** Redis *coordinates* work; everything that must survive (jobs, values, reviews, outcomes a user can see) is in Postgres. Redis can be wiped at any moment without losing a byte of data.
+**The rule:** Redis *coordinates* work; everything that must survive (jobs, values, reviews, outcomes a user can see) is in Postgres. Redis can be wiped at any moment without losing anything.
 
-- **Enqueue.** The version, its job row and the "verified" flag are written in one Postgres transaction. Then the API publishes to Redis. If that publish fails, the job stays `queued` in Postgres.
-- **Claim.** One atomic `UPDATE ... WHERE status='queued' OR (running AND lease expired) RETURNING`: of any number of workers (or duplicate deliveries), exactly one wins. The winner holds a **lease** (30 s) and renews it while healthy.
-- **Write.** Values, carried-over reviews, the `extracted` status and the live pointer are saved in **one transaction**, guarded by "the version must still be `extracting`", with `UNIQUE(version_id, field)` behind it. Running the same version twice, by any route, cannot duplicate values.
-- **Heal.** Every worker runs a sweeper (boot + every 30 s): a `running` job whose lease expired (worker died) goes back to the queue, and after 3 lost attempts becomes **visibly failed and retryable**; every `queued` job missing from Redis (FLUSHALL, restart, failed publish) is published again. It also replaces the dead worker's stale queue entry, which BullMQ would otherwise drop as a duplicate.
-- **Failure is a state.** An LLM or parse error marks the version and job `failed` with the reason; `POST /versions/:id/retry` re-queues it.
+- **Starting work.** The job row is written with the version in one transaction; Redis is told afterwards. If that fails, the job just stays `queued` in Postgres.
+- **Taking work.** A single atomic database update decides who runs a job, so duplicate messages or several workers cannot run the same version twice. The winner holds a 30-second **lease** and renews it while healthy.
+- **Saving work.** The values, any carried-over reviews, the new status and the live pointer are saved in **one transaction**, and only if the version is still `extracting`. Running a version twice by any route cannot duplicate values.
+- **Healing.** Every worker runs a sweeper (at start-up and every 30 s). A job whose lease expired (the worker died) goes back in the queue; after 3 lost attempts it becomes visibly **failed** with a retry button. Any job that is queued in Postgres but missing from Redis is published again.
+- **Failure is a state.** A model or parsing error leaves the document `failed` with the reason shown; `Retry` re-queues it.
 
 | What goes wrong | What happens |
 |---|---|
-| Worker killed / `docker compose restart worker` mid-extraction | lease expires (≤30 s), a worker re-claims, finishes; no duplicates |
-| `FLUSHALL` or Redis restart | sweeper republishes every queued job from Postgres |
-| Worker keeps dying on one document | after 3 attempts: `failed`, "worker stopped responding", retry button |
-| LLM outage / malformed reply | `failed` with the reason; retry when ready |
-| API crashes between the DB write and the publish | job is `queued` in Postgres; sweeper publishes it |
-| Same version extracted twice (retry, impatient click, recovery) | the second claim is refused or its write is a no-op |
+| The worker is killed, or `docker compose restart worker`, mid-extraction | the lease expires (within 30 s) and a worker finishes it; no duplicates |
+| Redis is flushed or restarted | the sweeper republishes every queued job from Postgres |
+| A worker keeps dying on one document | after 3 attempts it is `failed`: "worker stopped responding", with a retry button |
+| The model is down or answers with garbage | `failed` with the reason; retry when ready |
+| The API crashes between saving and telling Redis | the job is `queued` in Postgres; the sweeper publishes it |
+| A version is extracted twice (retry, impatient click, recovery) | the second claim is refused, or its write does nothing |
 
-These are exercised, not just described: `tests/e2e` and `scripts/chaos-docker.sh` do each of them against real processes and containers.
+These are exercised, not just described: `tests/e2e` and `scripts/chaos-docker.sh` do each one against real processes and containers.
 
 ## Versions and carry-over
 
-- A value's review is **kept** when the extracted value is the same **and** the evidence it came from is the same. "Same evidence" compares a hash of the *normalized* quote (Unicode folded, typographic quotes/dashes folded, whitespace and line breaks collapsed, case kept). So a document whose text merely shifted, re-wrapped, or gained unrelated sentences keeps its reviews; an edited word, number or capitalisation does not.
-- A changed value goes back to **pending** and keeps a link to the previous version's value, so the UI shows *"It was 2025-10-14 (approved by …)"* beside it. Nothing from the old version is deleted.
-- **Gaps are never carried.** With no evidence there is nothing to compare, and "confirmed missing" may no longer be true.
-- **Identical text** (only layout changed): the model is skipped, the values are copied, and they **still go through review** (auto-approving them is a planned setting, not built).
+- A value keeps its review when the extracted value is the same **and** the evidence it came from is the same. "Same evidence" compares a fingerprint of the *normalised* quote (Unicode, quote marks and dashes folded; spaces and line breaks collapsed; capitalisation kept). A document whose text merely moved, re-wrapped, or gained unrelated sentences keeps its reviews. An edited word, number or capital letter does not.
+- A changed value goes back to **pending** and keeps a link to the old one, so the screen says *"It was 2025-10-14 (approved by …)"*. Nothing from an old version is deleted.
+- **Gaps are never carried over**: with no evidence there is nothing to compare, and "confirmed missing" may no longer be true.
+- **Identical text** (only the layout changed): the model is skipped and the values are copied, but they **still go to review**. Auto-approving them is a planned setting, not built.
 - A version goes **live** the moment its last value has a review; if everything carried over, that is immediately. Only the latest version can be reviewed.
-- **A version uploaded while the previous one is still extracting** is queued and runs after it (per-document ordering is enforced in the claim), so the comparison always sees final values.
+- **A version uploaded while the previous one is still extracting** waits and runs after it (the order is enforced when work is claimed), so the comparison always sees final values.
 
 ## Decisions the brief left open
 
 | Decision | Choice | Why |
 |---|---|---|
-| Correction: replace or annotation | **Annotation**: a review row beside the untouched value; the effective value is derived | the model's output stays auditable; "what it said / what a human decided" are both always visible |
-| New version while the previous is extracting | **Queue it**, strictly in order per document | carry-over needs the previous values to be final; rejecting loses work, superseding discards a half-reviewed history |
-| What "unchanged" means | value equal **and** hash of normalized evidence equal | robust to layout shifts, strict about content (see above) |
-| Where to parse | once, stored per version (`parsed_text`) | validation and highlighting always use *that version's* text |
-| Live updates | **polling**, every 3 s, only while something is queued/extracting | a status change takes seconds and matters to whoever has the page open; SSE would add a long-lived connection type for little gain |
-| Frontend | **React + Vite**, not Next | all state is server-side, there is no SSR need, and a static bundle behind nginx is simplest to deploy independently |
-| Auth | httpOnly cookies, same-origin via nginx | tokens are never readable by page scripts; no CORS |
-| Reviews belong to | the value, with `version_id` on every row | per-value decisions, cheap "all reviews of this version" |
-| Gaps | reviewable (confirm missing / fill in); never carried | otherwise a version with a gap could never go live |
-| LLM | provider interface; **OpenAI default** (`LLM_PROVIDER`), Claude adapter included; structured output; temperature 0 | the brief asks for both |
-| Files | `local` and `s3` drivers behind one interface; uploads via signed URL | the same code works locally and deployed |
+| A correction: replace the value, or sit beside it? | **Beside it**: a review record; the effective value is derived | the model's output stays auditable; "what it said" and "what a person decided" are both always visible |
+| A new version arrives mid-extraction | **Queue it**, strictly in order per document | carry-over needs the previous values to be final; rejecting loses work; superseding discards a half-reviewed history |
+| What "unchanged" means | same value **and** same fingerprint of the normalised quote | robust to layout shifts, strict about content |
+| Where to parse | once, stored on the version | validation and highlighting always use *that version's* text |
+| How the UI updates | **polling** every 3 s, only while something is processing | a status change takes seconds and matters to whoever has the page open; streaming would add a connection type for little gain |
+| Frontend | **React + Vite**, not Next.js | all state is on the server, nothing needs rendering there, and a static bundle behind nginx is the simplest to deploy on its own |
+| Auth | httpOnly cookies, one origin through nginx | page scripts can never read the tokens; no CORS |
+| Gaps | reviewable (confirm missing, or fill in); never carried | otherwise a version with a gap could never go live |
+| Model | a provider interface; **OpenAI by default**, Claude included; structured output; temperature 0 | the brief asks for both |
+| Files | local and S3 behind one interface; browsers upload by signed URL | the same code runs locally and deployed |
 
 ## Tests
 
+You need Node 22+ and pnpm 9 (`corepack enable` provides it). The integration tests use the Postgres and Redis from the stack.
+
 ```sh
+scripts/up.sh postgres redis
 pnpm install
-pnpm turbo run build lint test     # unit + integration, every package (needs Postgres and Redis for the integration tests: docker compose up -d postgres redis)
-pnpm e2e                           # real API + worker processes: restarts, SIGKILL, FLUSHALL, versions (mock LLM)
-pnpm ui                            # Playwright/Chromium against the running stack (scripts/up.sh with no API key; first: pnpm --filter @app/ui-smoke install:browser)
-scripts/chaos-docker.sh            # kill/restart worker and Redis in the real containers
+pnpm turbo run build lint test      # unit + integration tests in every package
+pnpm e2e                            # real API and worker processes: restarts, kills, FLUSHALL, versions (mock model)
+pnpm ui                             # real Chromium against the running stack (start it with scripts/up.sh and no API key;
+                                    #   once: pnpm --filter @app/ui-smoke install:browser)
+scripts/chaos-docker.sh             # kill and restart the worker and Redis in the real containers
 ```
 
-I tested what is most likely to break: the evidence validator (hallucinated, paraphrased, mis-formatted values), the claim/lease/sweeper logic and the idempotent write, upload verification and signed URLs, role checks on every route, the carry-over rules, and the review screen's states. A test fails if `openapi.json` is stale, if a route is undocumented, or if its documented role differs from the one enforced. The integration tests use real Postgres and Redis, not mocks.
+I tested what is most likely to break: the evidence check (made-up, reworded and badly formatted values), the claim, lease and recovery logic and the idempotent write, upload checks and signed URLs, the role check on every route, the carry-over rules, and each state of the review screen. A test fails if `openapi.json` is out of date, if a route is undocumented, or if its documented role differs from the enforced one. Integration tests use real Postgres and Redis, not mocks.
 
 ## Deployment
 
-Not deployed (no live link). `documents/deployment.md` has the steps for Railway (all services) or Railway + Vercel. The constraints that matter: services that don't share a disk **must use `STORAGE_DRIVER=s3`**; the browser must see the web app and `/api` as **one origin** (cookies); `COOKIE_SECURE=true` over HTTPS.
+Not deployed, so there is no live link. [`documents/deployment.md`](documents/deployment.md) explains Railway, or Railway plus Vercel, but I have not run it. The three things that matter: services that do not share a disk **must use S3**; the browser must see the web app and `/api` as **one origin** (cookies); and `COOKIE_SECURE=true` over HTTPS.
 
 ## What I cut, and what next
 
-Cut deliberately:
-- **No live deployment, CI pipeline, or Terraform.** The images and compose file are the deliverable; the deployment doc is untested against Railway.
-- **S3 and Claude paths are verified only with fakes/offline signing**, not against a real bucket or a live Claude call. OpenAI was run live (see below).
-- **No login rate limiting, no user management or sign-up, no concurrent-reviewer locking** (two reviewers can both act; the last review wins and the history is kept).
-- **No OCR** (a scanned PDF fails visibly with "no extractable text").
-- Auto-approve for identical documents; carrying a "confirmed missing" gap when the text around it is provably unchanged; comparing against the last *live* version rather than the previous one.
+Left out on purpose:
+- **No live deployment, CI pipeline or Terraform.** The images and the compose file are the deliverable; the deployment guide is untested against a real platform.
+- **S3 and Claude are tested only with fakes and offline signing**, not against a real bucket or a live Claude call. OpenAI was run live.
+- **No login rate limiting, sign-up, OCR, or locking between reviewers** (two reviewers can both act; the last review wins and the history is kept). A scanned PDF fails visibly with "no extractable text".
+- **Not built:** auto-approving identical documents; keeping a "confirmed missing" gap when the surrounding text is provably unchanged; comparing against the last *live* version instead of the previous one.
 
-Quality note: I ran `gpt-4o-mini` live. My first prompt left 7 of 16 fields as gaps and picked the *Bill To* company as vendor; per-field hints, a rule that reformatting a value is fine but quotes are verbatim, a worked example, and temperature 0 fixed it on the samples (15 of 16 fields correct, the 16th genuinely absent). That is three small documents, not a benchmark; re-check quality when changing model or document types.
+**Quality note.** I ran `gpt-4o-mini` live on the three samples. My first prompt left 7 of 16 fields empty and picked the *Bill To* company as the vendor. Short per-field descriptions, a rule that a value may be reformatted while quotes stay verbatim, a worked example, and temperature 0 fixed that: 15 of 16 fields correct, and the 16th (median household income) genuinely isn't in the document. That is three small documents, not a benchmark. Re-check quality when you change the model or add document types.
 
 ## At 10,000 documents
 
-- **List/search:** keyset pagination and server-side filters ("needs review") with indexes; today it is offset-based and the UI sorts one page.
-- **Progress counts** are computed per request with a lateral join; at scale keep per-version counters updated in the review transaction.
-- **`parsed_text` and files:** move parsed text to object storage; S3 only (no shared disk); lifecycle rules for old versions.
-- **Queue and workers:** scale workers horizontally (the claim already makes that safe); per-provider rate limiting and backoff on 429s; batch/cheaper-model routing; per-tenant concurrency. The sweeper's republish scan needs an index on `(status, updated_at)` and a cursor.
-- **Redis** with persistence is a latency optimisation, not a requirement, since Postgres is the source of truth.
-- **`audit_log` and `extraction_runs`** grow fastest: partition by month and archive; compress stored prompts (they repeat the document).
-- **Updates:** replace polling with SSE or websockets once many users watch many documents.
-- **Auth:** a real identity provider, rate limiting and lockout.
+- **List and search:** keyset pagination and server-side filters ("needs review") with indexes. Today it is offset-based and the UI loads up to 200 documents.
+- **Progress counts** are computed on each request; at scale, keep a counter per version and update it inside the review transaction.
+- **Parsed text and files:** move parsed text to object storage, use S3 only (no shared disk), and add lifecycle rules for old versions.
+- **Workers and the queue:** add workers (the claim already makes that safe); rate-limit per provider and back off on 429s; batch or route to a cheaper model; add per-tenant concurrency limits. The sweeper's republish scan needs an index on `(status, updated_at)` and a cursor.
+- **Redis** persistence would only be a latency optimisation, since Postgres is the source of truth.
+- **`audit_log` and `extraction_runs`** grow fastest: partition by month, archive old rows, and compress stored prompts (they repeat the document).
+- **Updates:** replace polling with server-sent events or websockets once many people watch many documents.
+- **Auth:** a real identity provider, plus rate limiting and lockout.

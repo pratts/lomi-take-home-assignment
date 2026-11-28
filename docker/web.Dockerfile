@@ -4,7 +4,8 @@ FROM node:22-bookworm-slim AS build
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /repo
 COPY . .
-RUN pnpm install --frozen-lockfile --filter web \
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter web \
  && pnpm --filter web run build
 
 FROM nginx:1.27-alpine AS runtime

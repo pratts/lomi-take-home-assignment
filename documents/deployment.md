@@ -29,13 +29,13 @@ Build each from the repository root with its Dockerfile (all context = repo root
 sh -c "cd backend/packages/db && node_modules/.bin/prisma migrate deploy && cd /repo && node backend/api/dist/main.js"
 ```
 
-Create users once (there is no sign-up): from a shell on the API service, `SEED_USER_PASSWORD=... node backend/packages/db/dist/seed.js` creates the three demo users, or use `documents/scripts/create-user.ts` for real ones. To load the sample documents: `node backend/api/dist/seed.js` (needs the `fixtures/` folder, which the API image contains).
+Create users once (there is no sign-up). From a shell on the API service, `SEED_USER_PASSWORD=... node backend/packages/db/dist/seed.js` creates the three demo users. For real users, run `documents/scripts/create-user.ts` from your own machine with `DATABASE_URL` pointing at the deployed database (the script is not inside the images); see technical-draft.md section 4. To load the sample documents: `node backend/api/dist/seed.js` (needs the `fixtures/` folder, which the API image contains).
 
 ## Environment variables
 
 Shared by `api` and `worker`: `DATABASE_URL`, `REDIS_URL`, `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT` (for R2/MinIO/Railway buckets; empty for AWS), `S3_FORCE_PATH_STYLE`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LOG_DIR` (e.g. `/tmp`; logs also go to stdout, which is what a platform collects).
 
-`api` only: `JWT_SECRET` (32+ chars), `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=strict`, `COOKIE_PATH_PREFIX=/api`, `ALLOWED_ORIGINS=https://<your web origin>`, `MAX_UPLOAD_BYTES`, `STORAGE_SIGNING_SECRET` (required by the config even though S3 does not use it; any 32+ chars), `PORT=3000`.
+`api` only: `JWT_SECRET` (32+ chars), `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=strict`, `COOKIE_PATH_PREFIX=/api`, `ALLOWED_ORIGINS=https://<your web origin>`, `MAX_UPLOAD_BYTES`, `PORT=3000`.
 
 `worker` only: `LLM_PROVIDER` (`openai` or `claude`), `OPENAI_API_KEY` + `OPENAI_MODEL` (or `ANTHROPIC_API_KEY` + `ANTHROPIC_MODEL`), `LLM_TEMPERATURE=0` (OpenAI; leave unset for models that reject it), `EXTRACTION_LEASE_SECONDS` (30), `WORKER_CONCURRENCY`.
 
@@ -55,7 +55,7 @@ Because nginx proxies `/api`, the browser sees a single origin and nothing else 
 
 1. Deploy `api` and `worker` on Railway as above (the API needs a public URL for Vercel to reach).
 2. In Vercel, import the repo with root directory `frontend/web`, install command `cd ../.. && pnpm install --frozen-lockfile --filter web`, build command `pnpm build`, output `dist`.
-3. Add `frontend/web/vercel.json` with a rewrite, so the browser still sees one origin:
+3. Create `frontend/web/vercel.json` (it does not exist in the repo) with a rewrite, so the browser still sees one origin:
 
    ```json
    { "rewrites": [{ "source": "/api/:path*", "destination": "https://<api-public-url>/:path*" }] }

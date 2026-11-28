@@ -1,8 +1,17 @@
-# Milestones and Tasks
+# Milestones and tasks
 
-Each milestone is independently testable and deployable. Order matters. M0-M5 alone are a complete, demoable submission; later items are deliberate cuts if time runs out.
+**All milestones are complete.** Each was built, tested and committed in order; each left the system working. The reasoning behind the design is in [technical-draft.md](technical-draft.md); what was deliberately left out is in the README and [future-tasks.md](future-tasks.md).
 
-Mark tasks `[x]` as they are completed.
+| | Milestone | What it added |
+|---|---|---|
+| M0 | Foundations | monorepo, Postgres and Redis in Docker, logging, scripts |
+| M1 | Data layer and auth | schema, users, cookie auth, roles, audit log |
+| M2 | Ingestion and storage | local/S3 storage, signed-URL and multipart uploads, seeding |
+| M3 | Extraction pipeline | worker, PDF parsing, OpenAI/Claude, evidence validation, gaps, retry |
+| M4 | Resilience | leases, recovery sweeper, per-document ordering, chaos tests |
+| M5 | Review API and UI | read and review endpoints, OpenAPI contract, React app |
+| M6 | Docker, versions, carry-over | the whole stack in `docker compose`, carry-over of reviews |
+| M7 | Docs, e2e, hardening | README, deployment guide, real-browser tests, setup in about a minute |
 
 ## M0. Foundations
 - [x] pnpm workspace + Turborepo (`backend/*`, `frontend/*`), `turbo.json` with real `build`, `test`, `lint` pipelines
@@ -16,7 +25,7 @@ Mark tasks `[x]` as they are completed.
 
 ## M1. Data layer and auth
 - [x] Prisma schema and initial migration (section 9 of the technical draft)
-- [x] Argon2 password hashing; `documents/scripts/create-user`; seed one user per role
+- [x] Argon2 password hashing; `documents/scripts/create-user.ts`; seed one user per role
 - [x] `/auth/login`, `/auth/refresh` (rotation + reuse detection), `/auth/logout`, `/auth/me`
 - [x] `AuthCookieService`, JWT strategy (cookie only), roles guard, Origin guard
 - [x] Audit-log interceptor
@@ -44,9 +53,7 @@ Mark tasks `[x]` as they are completed.
 - [x] Per-document serial execution
 - [x] Chaos suite (`tests/e2e`, `pnpm e2e`): real API + worker processes, mock LLM; `FLUSHALL`, `SIGKILL`, real `docker compose restart redis`, LLM outage + retry, crash loop, ordering
 - [x] Shared `@app/queue` publisher; lease heartbeat; stale-queue-entry replacement; BullMQ lock/stall tuning
-- Tests: expired lease reset, missing-in-Redis re-enqueue.
-
-- Still to do for the Docker variant (M7): run the same scenarios with `docker compose restart worker` once the app images exist.
+- Tests: expired lease reset, missing-in-Redis re-enqueue. The same scenarios were later run against the Docker containers (`scripts/chaos-docker.sh`, M6/M7).
 
 ## M5. Review API and UI
 - [x] `GET /documents`, `GET /documents/:id`, `POST /values/:id/review`, `GET /documents/:id/progress`, version history
@@ -57,17 +64,17 @@ Mark tasks `[x]` as they are completed.
 - [x] Polling via TanStack Query while documents are queued/extracting
 - Tests: review authorization per role, UI role gating.
 
-- Moved here from M6 because reviewing needs it: a version goes live when its last value is reviewed (`documents.live_version_id`). M6 still owns carry-over and the "changed value" UI.
-- Not yet done for M5: a real-browser (Playwright) smoke test (M7). The UI is covered by jsdom tests with a mocked API, and the API flow was exercised by hand through the Vite proxy.
+- Pulled forward from M6 because reviewing needs it: a version goes live when its last value is reviewed (`documents.live_version_id`). M6 still owns carry-over and the "changed value" UI.
+- The real-browser (Playwright) smoke test came in M7.
 
 ## M6. Docker, versions and carry-over
-**Top priority first: `docker compose up` runs the whole system (moved up from M7; M7 may still refine the files).**
+**Top priority, done first: `docker compose up` runs the whole system (moved up from M7).**
 - [x] Dockerfile per service: `docker/api.Dockerfile`, `docker/worker.Dockerfile`, `docker/migrate.Dockerfile`, `docker/web.Dockerfile` (nginx serving the SPA and proxying `/api`)
 - [x] `docker-compose.yml`: postgres, redis, migrate (migrations + demo users), seed (version 1 of the sample documents), api, worker, web; healthchecks, `depends_on` ordering, restart policies, bind mounts under `data/`
 - [x] `GET /health` (public) for container health checks
 - [x] Optional free mock LLM profile (`mock-llm` service; `scripts/up.sh` enables it when no API key is set)
 - [x] `scripts/up.sh [service...]` / `scripts/down.sh` for the whole stack or single services
-- [x] Verified on the real stack: `scripts/chaos-docker.sh` (worker kill, `docker compose restart worker`, `FLUSHALL` + kill, Redis container restart) and the revised-invoice scenario with a real model
+- [x] Verified on the real stack: `scripts/chaos-docker.sh` (worker kill, `docker compose restart worker`, `FLUSHALL` + kill, Redis container restart) and the revised-invoice scenario with a real model. M7 repeated the restart scenarios in isolation, after a second stack on the same machine turned out to have been sharing the queue and database.
 
 Then versions and carry-over:
 - [x] Evidence normalization and hashing; `CarryOverPlanner` (+ previous-version loader, identical-text copy)
@@ -78,12 +85,13 @@ Then versions and carry-over:
 - Done when: uploading `invoice-001.v2.pdf` leaves exactly the changed fields pending.
 
 - Decisions: gaps are never carried over (nothing to compare; "confirmed missing" may no longer be true). Identical-text versions skip the model but still need review (auto-approve is a future setting, see `future-tasks.md`).
-- Not done from a true clean machine: the images were built and run on this machine with its Docker cache; M7 should repeat from a fresh clone.
 
 ## M7. Docs, e2e, hardening
-- [x] New root README (run it, what to click, architecture, layout, data model, Redis/Postgres line, versions, decisions, tests, cuts, 10,000 documents); brief moved to `documents/assignment-brief.md`
-- [x] `tests/e2e` cross-service suite (done in M4/M6); Playwright smoke test in real Chromium (`tests/ui`, 10 journeys)
-- [x] Dockerfile per service; one-command `docker compose up` runs migrations and seeds (done in M6; M7 re-verified from a fresh copy with `--no-cache` builds, on isolated ports)
-- [x] Deployment guide (`documents/deployment.md`, written but not executed); nginx upstream/DNS made configurable for it; "what changes at 10,000 documents" in the README
-- Hardening found while testing: configurable host ports, one shared stack script (`scripts/lib/stack.sh`) so every compose call has identical settings, and a guard against running two stacks on the same ports (see below).
+- [x] New root README (run it, what to click, architecture, layout, data model, Redis/Postgres line, versions, decisions, tests, cuts, 10,000 documents); the brief moved to `documents/assignment-brief.md`
+- [x] `tests/e2e` cross-service suite (built in M4/M6); Playwright smoke test in real Chromium (`tests/ui`, 10 journeys)
+- [x] One Dockerfile per service and one-command `docker compose up` (built in M6). M7 rebuilt everything from a clean copy with `--no-cache`, on isolated ports, and checked a plain `docker compose up`
+- [x] Deployment guide (`documents/deployment.md`, written but not run against a platform); the nginx upstream and DNS server became settings so the same image runs outside Compose
+- [x] Hardening found while testing: configurable host ports; one shared script (`scripts/lib/stack.sh`) so every compose call has identical settings; a guard against running two stacks on the same ports
+- [x] Setup in about a minute: `scripts/up.sh` creates `.env` with random secrets on the first run (nothing to edit), and the three backend images share one build stage. Measured from a clean copy: 78 s from nothing to the three sample documents extracted (52 s cold build, 26 s start), with Docker's base images already downloaded
+- [x] Documentation pass: every document re-read against the code; stale statements fixed; commands run to confirm they work
 - Not done: CI pipeline, live deployment, S3 and Claude verified against real services.

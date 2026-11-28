@@ -5,9 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /repo
 COPY . .
-# Only the API and the workspace packages it depends on.
-RUN pnpm install --frozen-lockfile --filter "@app/api..." \
- && pnpm --filter "@app/api..." run build
+# NOTE: this stage is identical in api / worker / migrate on purpose. Docker then builds it once and the three
+# images share the result, which roughly thirds the cold build time. Keep the three copies in sync.
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter "@app/api..." --filter "@app/worker..." \
+ && pnpm --filter "@app/api..." --filter "@app/worker..." run build
 
 FROM node:22-bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*

@@ -6,9 +6,7 @@
 #
 # With no OPENAI_API_KEY in .env it starts a free local mock of the OpenAI API, so extraction works offline.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-[ -f .env ] || { echo "Missing .env: copy .env.example to .env and fill it in" >&2; exit 1; }
-set -a; . ./.env; set +a
+. "$(dirname "$0")/lib/env.sh"   # creates .env with random secrets on the first run
 
 if command -v pnpm >/dev/null 2>&1; then PNPM=(pnpm); else PNPM=(npx --yes pnpm@9.15.0); fi
 
