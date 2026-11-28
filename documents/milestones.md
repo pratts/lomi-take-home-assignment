@@ -49,20 +49,36 @@ Mark tasks `[x]` as they are completed.
 - Still to do for the Docker variant (M7): run the same scenarios with `docker compose restart worker` once the app images exist.
 
 ## M5. Review API and UI
-- [ ] `GET /documents`, `GET /documents/:id`, `POST /values/:id/review`, `GET /documents/:id/progress`, version history
-- [ ] `openapi.json` generation; web types generated from it
-- [ ] React app: login, document list (status, version, progress), detail (value beside quote, highlight), approve/correct (value + optional note), gaps with reasons
-- [ ] Role-based components; 403 page with "Go home"; API client handling 401 (refresh + retry), 403, 404, 409, 5xx
-- [ ] Polling via TanStack Query while documents are queued/extracting
+- [x] `GET /documents`, `GET /documents/:id`, `POST /values/:id/review`, `GET /documents/:id/progress`, version history
+- [x] `openapi.json` generation; web types generated from it
+- [x] React app: login, document list (status, version, progress), detail (value beside quote, highlight), approve/correct (value + optional note), gaps with reasons
+- [x] `scripts/dev.sh`: one command for infra, migrate, seed, API, worker, web (mock LLM when no key)
+- [x] Role-based components; 403 page with "Go home"; API client handling 401 (refresh + retry), 403, 404, 409, 5xx
+- [x] Polling via TanStack Query while documents are queued/extracting
 - Tests: review authorization per role, UI role gating.
 
-## M6. Versions and carry-over
-- [ ] Evidence normalization and hashing; `CarryOverService`
-- [ ] Identical-text path (no LLM, copy as carried over, still reviewed)
-- [ ] Live-pointer rules (live only when fully reviewed)
-- [ ] Queue a version arriving mid-extraction
-- [ ] UI: carried-over vs pending, previous value and review beside changed values
-- Done when: uploading `invoice-001.v2.pdf` leaves exactly the two changed fields pending.
+- Moved here from M6 because reviewing needs it: a version goes live when its last value is reviewed (`documents.live_version_id`). M6 still owns carry-over and the "changed value" UI.
+- Not yet done for M5: a real-browser (Playwright) smoke test (M7). The UI is covered by jsdom tests with a mocked API, and the API flow was exercised by hand through the Vite proxy.
+
+## M6. Docker, versions and carry-over
+**Top priority first: `docker compose up` runs the whole system (moved up from M7; M7 may still refine the files).**
+- [x] Dockerfile per service: `docker/api.Dockerfile`, `docker/worker.Dockerfile`, `docker/migrate.Dockerfile`, `docker/web.Dockerfile` (nginx serving the SPA and proxying `/api`)
+- [x] `docker-compose.yml`: postgres, redis, migrate (migrations + demo users), seed (version 1 of the sample documents), api, worker, web; healthchecks, `depends_on` ordering, restart policies, bind mounts under `data/`
+- [x] `GET /health` (public) for container health checks
+- [x] Optional free mock LLM profile (`mock-llm` service; `scripts/up.sh` enables it when no API key is set)
+- [x] `scripts/up.sh [service...]` / `scripts/down.sh` for the whole stack or single services
+- [x] Verified on the real stack: `scripts/chaos-docker.sh` (worker kill, `docker compose restart worker`, `FLUSHALL` + kill, Redis container restart) and the revised-invoice scenario with a real model
+
+Then versions and carry-over:
+- [x] Evidence normalization and hashing; `CarryOverPlanner` (+ previous-version loader, identical-text copy)
+- [x] Identical-text path (no LLM, copy as carried over, still reviewed)
+- [x] Live-pointer rules (live only when fully reviewed) - basic rule already in M5; this adds the carry-over cases
+- [x] Queue a version arriving mid-extraction (done in M4; verify end to end)
+- [x] UI: carried-over vs pending, previous value and review beside changed values
+- Done when: uploading `invoice-001.v2.pdf` leaves exactly the changed fields pending.
+
+- Decisions: gaps are never carried over (nothing to compare; "confirmed missing" may no longer be true). Identical-text versions skip the model but still need review (auto-approve is a future setting, see `future-tasks.md`).
+- Not done from a true clean machine: the images were built and run on this machine with its Docker cache; M7 should repeat from a fresh clone.
 
 ## M7. Docs, e2e, hardening
 - [ ] New root README (description, deployment, code structure, DB structure, milestones, risks); move the brief to `documents/assignment-brief.md`

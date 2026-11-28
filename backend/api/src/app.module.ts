@@ -5,6 +5,8 @@ import { AuthModule } from "./auth/auth.module";
 import { AppConfig } from "./config/app-config";
 import { RuntimeConfig } from "./config/runtime-config";
 import { DocumentsModule } from "./documents/documents.module";
+import { ReviewModule } from "./review/review.module";
+import { HealthController } from "./health.controller";
 import { PrismaService } from "./prisma/prisma.service";
 import { STORAGE } from "./storage/storage.tokens";
 
@@ -20,5 +22,5 @@ import { STORAGE } from "./storage/storage.tokens";
 })
 class CoreModule {}
 
-@Module({ imports: [CoreModule, AuditModule, AuthModule, DocumentsModule] })
+@Module({ imports: [CoreModule, AuditModule, AuthModule, DocumentsModule, ReviewModule], controllers: [HealthController] })
 export class AppModule {}

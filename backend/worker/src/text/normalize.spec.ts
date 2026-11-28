@@ -36,7 +36,7 @@ describe("findEvidenceSpan", () => {
     expect(doc.slice(span.start, span.end)).toBe(span.text);
   });
   it("matches a quote the model reformatted (extra spaces, curly quotes)", () => {
-    expect(findEvidenceSpan(doc, norm, "  Rent:   $2,350.00,  ")!.text).toBe("Rent: $2,350.00,");
+    expect(findEvidenceSpan(doc, norm, "  Rent:   $2,350.00,  ")!.text).toBe("Rent: $2,350.00");
   });
   it("returns the first occurrence", () => {
     expect(findEvidenceSpan(doc, norm, "Rent:")!.start).toBe(0);
@@ -49,6 +49,21 @@ describe("findEvidenceSpan", () => {
   it("is case-sensitive and rejects paraphrases", () => {
     expect(findEvidenceSpan(doc, norm, "rent: $2,350.00")).toBeNull();
     expect(findEvidenceSpan(doc, norm, "due on the 1st")).toBeNull();
+  });
+  it("ignores sentence punctuation the model added or swapped at the very edges of a quote", () => {
+    const text = "the sum of $3,525.00 as a security deposit,\nto be held";
+    const n = normalizeWithMap(text);
+    expect(findEvidenceSpan(text, n, "the sum of $3,525.00 as a security deposit.")!.text).toBe("the sum of $3,525.00 as a security deposit");
+    expect(findEvidenceSpan(text, n, "...the sum of $3,525.00 as a security deposit;")!.text).toBe("the sum of $3,525.00 as a security deposit");
+  });
+  it("does not relax anything inside the quote: a changed word or number is still a miss", () => {
+    const text = "the sum of $3,525.00 as a security deposit, held";
+    const n = normalizeWithMap(text);
+    expect(findEvidenceSpan(text, n, "the sum of $3,525.01 as a security deposit.")).toBeNull();
+    expect(findEvidenceSpan(text, n, "the sum of $3,525.00 as security deposit")).toBeNull();
+  });
+  it("a quote that is only punctuation is empty", () => {
+    expect(findEvidenceSpan("a.b", normalizeWithMap("a.b"), " ., ")).toBeNull();
   });
   it("rejects an empty quote", () => {
     expect(findEvidenceSpan(doc, norm, "   ")).toBeNull();

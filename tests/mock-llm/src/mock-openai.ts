@@ -59,6 +59,7 @@ export function mockAnswer(prompt: string): string {
 
 export interface MockOptions {
   port?: number;
+  host?: string;
   delayMs?: number;
 }
 
@@ -89,7 +90,7 @@ export class MockOpenAi {
       this.sockets.add(s);
       s.on("close", () => this.sockets.delete(s));
     });
-    await new Promise<void>((resolve) => this.server!.listen(this.opts.port ?? 0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => this.server!.listen(this.opts.port ?? 0, this.opts.host ?? "127.0.0.1", resolve));
   }
 
   async stop(): Promise<void> {

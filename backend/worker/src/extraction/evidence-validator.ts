@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { FieldSpec, FieldType } from "@app/contracts";
+import { fieldValueError, type FieldSpec } from "@app/contracts";
 import type { LlmItem } from "../llm/extraction-schema";
 import { findEvidenceSpan, normalizeText, normalizeWithMap, sha256Hex } from "../text/normalize";
 
@@ -12,23 +12,6 @@ export interface ValidatedValue {
   evidenceHash: string | null;
   isGap: boolean;
   gapReason: string | null;
-}
-
-const NUMERIC = /^-?\d+(\.\d+)?$/;
-
-function formatError(type: FieldType, value: string): string | null {
-  switch (type) {
-    case "date": {
-      const ok = /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
-      return ok ? null : "Value is not a valid ISO date (YYYY-MM-DD)";
-    }
-    case "money":
-    case "number":
-    case "percent":
-      return NUMERIC.test(value) ? null : `Value is not a plain ${type} number`;
-    default:
-      return null;
-  }
 }
 
 /** For numbers, the digits the model reports must actually be in the passage it quotes. */
@@ -59,7 +42,7 @@ export class EvidenceValidator {
       const span = findEvidenceSpan(parsedText, doc, item.evidence);
       if (!span) return gap(spec.field, `Quoted evidence not found verbatim in the document: "${item.evidence.trim().slice(0, 160)}"`);
 
-      const bad = formatError(spec.type, value);
+      const bad = fieldValueError(spec.type, value);
       if (bad) return gap(spec.field, bad);
       if ((spec.type === "money" || spec.type === "number" || spec.type === "percent") && !numberSupportedByEvidence(value, span.text)) {
         return gap(spec.field, "Value is not supported by the quoted evidence");

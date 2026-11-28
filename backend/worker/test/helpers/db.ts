@@ -8,4 +8,7 @@ export async function resetDb(prisma: PrismaClient): Promise<void> {
   await prisma.document.updateMany({ data: { liveVersionId: null, latestVersionId: null } });
   await prisma.documentVersion.deleteMany();
   await prisma.document.deleteMany();
+  await prisma.auditLog.deleteMany();
+  await prisma.refreshToken.deleteMany();
+  await prisma.user.deleteMany();
 }

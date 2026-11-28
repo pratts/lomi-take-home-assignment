@@ -1,4 +1,7 @@
+import { extendZodWithOpenApi } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
+
+extendZodWithOpenApi(z);
 
 export const ROLES = ["creator", "reviewer", "read_only"] as const;
 export type Role = (typeof ROLES)[number];
@@ -6,10 +9,12 @@ export type Role = (typeof ROLES)[number];
 /** Higher number = more privileges. creator > reviewer > read_only. */
 export const ROLE_LEVEL: Record<Role, number> = { read_only: 1, reviewer: 2, creator: 3 };
 
-export const loginSchema = z.object({
-  email: z.string().email().max(254),
-  password: z.string().min(1).max(256),
-});
+export const loginSchema = z
+  .object({
+    email: z.string().email().max(254),
+    password: z.string().min(1).max(256),
+  })
+  .openapi("LoginRequest");
 export type LoginDto = z.infer<typeof loginSchema>;
 
 export interface AccessTokenPayload {
@@ -80,4 +85,37 @@ export const DOCUMENT_FIELDS: Record<DocumentType, FieldSpec[]> = {
     { field: "year_over_year_rent_growth", type: "percent" },
     { field: "median_household_income", type: "money" },
   ],
+};
+
+export * from "./field-values";
+export * from "./api";
+
+/**
+ * What each field means, shown to the model next to the field name. Kept apart from
+ * DOCUMENT_FIELDS (which mirrors fixtures/expected-fields.json) so the two can evolve separately.
+ * Ambiguities matter: without them a model happily reports the "Bill To" company as the vendor.
+ */
+export const FIELD_HINTS: Record<DocumentType, Record<string, string>> = {
+  invoice: {
+    invoice_number: "The invoice's own identifier, e.g. the value after 'Invoice Number'.",
+    issue_date: "The date the invoice was issued.",
+    due_date: "The date payment is due.",
+    vendor_name: "The company that issued the invoice (the seller, usually at the top), NOT the customer listed under 'Bill To'.",
+    total_amount: "The final total the customer must pay ('Total Due'), including tax.",
+  },
+  lease: {
+    tenant_name: "The tenant (the person renting), not the landlord.",
+    monthly_rent: "The rent payable each month.",
+    security_deposit: "The security deposit amount.",
+    lease_start: "The date the lease term commences.",
+    term_months: "The length of the initial lease term in months, as a number (convert words, e.g. 'twenty-four (24) months' is 24).",
+  },
+  market_report: {
+    report_quarter: "The reporting period, e.g. 'Q3 2025'.",
+    market_area: "The name of the market or submarket the report covers.",
+    vacancy_rate: "The current overall vacancy rate for the reporting period (not the prior period's), as a percent.",
+    average_rent_1br: "The average asking rent for a one-bedroom unit, per month.",
+    year_over_year_rent_growth: "The year-over-year rent growth for that same measure, as a percent.",
+    median_household_income: "The median household income of the market area.",
+  },
 };

@@ -3,7 +3,7 @@ import { z } from "zod";
 const schema = z.object({
   REDIS_URL: z.string().default("redis://localhost:6379"),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(2),
-  EXTRACTION_LEASE_SECONDS: z.coerce.number().int().positive().default(300),
+  EXTRACTION_LEASE_SECONDS: z.coerce.number().int().positive().default(30),
   SWEEP_INTERVAL_MS: z.coerce.number().int().nonnegative().default(30_000),
   MAX_EXTRACTION_ATTEMPTS: z.coerce.number().int().positive().default(3),
   REQUEUE_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(10),
@@ -12,7 +12,8 @@ const schema = z.object({
   MAX_PARSED_TEXT_CHARS: z.coerce.number().int().positive().default(200_000),
   LLM_PROVIDER: z.enum(["openai", "claude"]).default("openai"),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(90_000),
-  LLM_TEMPERATURE: z.coerce.number().min(0).max(2).optional(),
+  // Compose passes unset variables as empty strings; empty means "not set", not zero.
+  LLM_TEMPERATURE: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().min(0).max(2).optional()),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().optional(),
   OPENAI_BASE_URL: z.string().optional(),
@@ -59,6 +60,6 @@ export class WorkerConfig {
     const model = e.LLM_PROVIDER === "openai" ? e.OPENAI_MODEL : e.ANTHROPIC_MODEL;
     if (!apiKey) throw new Error(`${prefix}_API_KEY is required when LLM_PROVIDER=${e.LLM_PROVIDER}`);
     if (!model) throw new Error(`${prefix}_MODEL is required when LLM_PROVIDER=${e.LLM_PROVIDER}`);
-    this.llm = { provider: e.LLM_PROVIDER, timeoutMs: e.LLM_TIMEOUT_MS, temperature: e.LLM_TEMPERATURE, apiKey, model, baseUrl: e.LLM_PROVIDER === "openai" ? e.OPENAI_BASE_URL : undefined };
+    this.llm = { provider: e.LLM_PROVIDER, timeoutMs: e.LLM_TIMEOUT_MS, temperature: e.LLM_TEMPERATURE, apiKey, model, baseUrl: e.LLM_PROVIDER === "openai" ? e.OPENAI_BASE_URL || undefined : undefined };
   }
 }

@@ -1,5 +1,8 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { DOCUMENT_FIELDS, type DocumentType } from "@app/contracts";
+import { CarryOverPlanner } from "../carry-over/carry-over-planner";
+import { copyValuesForIdenticalText } from "../carry-over/identical-copy";
+import { PreviousVersionLoader, type PreviousVersion } from "../carry-over/previous-version.loader";
+import { DOCUMENT_FIELDS, type DocumentType, type FieldSpec } from "@app/contracts";
 import type { StorageAdapter } from "@app/storage";
 import { WorkerConfig } from "../config/worker-config";
 import { parseLlmResponse } from "../llm/extraction-schema";
@@ -9,7 +12,7 @@ import { PDF_TEXT_EXTRACTOR, type PdfTextExtractor } from "../pdf/pdf-text-extra
 import { PrismaService } from "../prisma/prisma.service";
 import { STORAGE } from "../storage.token";
 import { normalizeText, sha256Hex } from "../text/normalize";
-import { EvidenceValidator } from "./evidence-validator";
+import { EvidenceValidator, type ValidatedValue } from "./evidence-validator";
 import { toSafeMessage } from "./error-message";
 import { ExtractionWriter } from "./extraction-writer";
 import { JobClaimer } from "./job-claimer";
@@ -30,6 +33,8 @@ export class ExtractionOrchestrator {
     private readonly validator: EvidenceValidator,
     private readonly writer: ExtractionWriter,
     private readonly leases: LeaseKeeper,
+    private readonly previousVersions: PreviousVersionLoader,
+    private readonly planner: CarryOverPlanner,
     private readonly publisher: WorkerPublisher,
     private readonly config: WorkerConfig,
     @Inject(STORAGE) private readonly storage: StorageAdapter,
@@ -90,9 +95,32 @@ export class ExtractionOrchestrator {
     const { text } = await this.pdf.extract(await this.storage.read(version.fileKey));
     if (!text.trim()) throw new Error("PDF contains no extractable text (it may be a scanned image)");
     if (text.length > this.config.maxParsedTextChars) throw new Error(`PDF text is too long (${text.length} chars, limit ${this.config.maxParsedTextChars})`);
-    await this.prisma.documentVersion.update({ where: { id: versionId }, data: { parsedText: text, textHash: sha256Hex(normalizeText(text)) } });
+    const textHash = sha256Hex(normalizeText(text));
+    await this.prisma.documentVersion.update({ where: { id: versionId }, data: { parsedText: text, textHash } });
 
-    const prompt = this.prompts.build({ documentType: version.document.type, fields, text });
+    const previous = await this.previousVersions.loadFor(versionId);
+    const identical = previous !== null && previous.textHash === textHash;
+    const values = identical ? await this.copyFromPrevious(versionId, previous, text) : await this.askModel(versionId, version.document.type, fields, text);
+
+    // Identical documents are copied but still go through review (auto-approving them is a planned setting).
+    const links = this.planner.plan(values, previous?.values ?? [], { carryReviews: !identical });
+    const jobId = version.jobs[0]?.id;
+    if (!jobId) throw new Error("Lost the job claim before saving results");
+    if (await this.writer.complete(versionId, jobId, values, links)) {
+      const carried = [...links.values()].filter((l) => l.carry).length;
+      this.logger.log(`version ${versionId}: extracted ${values.filter((v) => !v.isGap).length}/${values.length} values${previous ? `, ${carried} carried over from v${previous.versionNo}${identical ? " (identical text, no model call)" : ""}` : ""}`);
+    }
+  }
+
+  private async copyFromPrevious(versionId: string, previous: PreviousVersion, text: string): Promise<ValidatedValue[]> {
+    await this.prisma.extractionRun.create({
+      data: { versionId, provider: "carry-over", model: "identical-text", prompt: "", rawResponse: `The text is identical to version ${previous.versionNo} once layout is ignored, so its values were copied and the model was not called.` },
+    });
+    return copyValuesForIdenticalText(previous.values, text);
+  }
+
+  private async askModel(versionId: string, documentType: string, fields: FieldSpec[], text: string): Promise<ValidatedValue[]> {
+    const prompt = this.prompts.build({ documentType, fields, text });
     const run = await this.prisma.extractionRun.create({
       data: { versionId, provider: this.llm.name, model: this.llm.model, prompt: `${prompt.system}\n\n---\n\n${prompt.user}` },
     });
@@ -105,12 +133,6 @@ export class ExtractionOrchestrator {
       throw err;
     }
     await this.prisma.extractionRun.update({ where: { id: run.id }, data: { rawResponse: raw } });
-
-    const values = this.validator.validate(fields, parseLlmResponse(raw), text);
-    const jobId = version.jobs[0]?.id;
-    if (!jobId) throw new Error("Lost the job claim before saving results");
-    if (await this.writer.complete(versionId, jobId, values)) {
-      this.logger.log(`version ${versionId}: extracted ${values.filter((v) => !v.isGap).length}/${values.length} values`);
-    }
+    return this.validator.validate(fields, parseLlmResponse(raw), text);
   }
 }

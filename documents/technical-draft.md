@@ -89,6 +89,26 @@ Roles are hierarchical: `creator` can also review and read; `reviewer` can also 
 | B. Frontend on Vercel | `vercel.json` rewrite of `/api/*` to the Railway API URL | Works; verify uploads with a deployed test because proxied body limits are unverified |
 | C. Custom domain | `app.x.com` + `api.x.com` with `Domain=.x.com` | Works if a domain is owned |
 
+## 5b. Review API
+
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `GET /documents?limit&offset` | read_only | List: current version, derived status, review progress, live version number |
+| `GET /documents/:id` | read_only | Document + current version's values (with evidence offsets, state, review history) + all versions |
+| `GET /documents/:id/versions` | read_only | Version history |
+| `GET /documents/:id/progress[?version=n]` | read_only | pending / approved / corrected / carried-over counts |
+| `GET /versions/:id`, `GET /versions/:id/text` | read_only | Any version (also old ones) with its reviews; the parsed text the offsets refer to |
+| `POST /values/:id/review` | reviewer | `{action:"approve"}` or `{action:"correct", value, note?}` |
+| `POST /versions/:id/retry` | reviewer | Re-queue a failed extraction |
+
+Rules:
+- **Status shown to users** is derived: an upload problem (`awaiting_upload`, `rejected`) takes precedence, otherwise the extraction status (`queued | extracting | extracted | failed`).
+- **Reviews are append-only, per value.** The newest review is the effective one; the extracted value is never modified. A correction is validated against the field type (ISO date, plain number) and must differ from the extracted value. Repeating the same decision by the same reviewer adds nothing.
+- **Gaps are reviewable**: approving confirms the value is really absent; correcting fills it in. Otherwise a version with a gap could never be fully reviewed.
+- **Only the latest version of a document can be reviewed** (409 otherwise); older versions stay readable with their reviews.
+- **Going live**: when the last value of the latest version is reviewed, `documents.live_version_id` moves to it. A version that is already live stays live if re-reviewed. Reviews of one version are serialized with a row lock, so two final reviews at the same moment cannot both miss it.
+- **Contract**: request/response shapes are zod schemas in `@app/contracts`; `backend/api/openapi.json` is generated from them (`pnpm --filter @app/api build`) and committed. A test fails if the file is stale, if a live route is undocumented (or a documented one is gone), or if the documented minimum role differs from the `@MinRole` the controller enforces. The web app generates `src/api/schema.d.ts` from that file (`pnpm --filter web generate:api`) and imports nothing else from the backend.
+
 ## 6. Storage and upload
 
 `StorageAdapter`: `createUploadTarget(key, maxSize, ttl)`, `head(key)`, `read(key)`, `exists(key)`.
@@ -127,6 +147,8 @@ Deployment constraint: Railway volumes attach to a single service, so the API an
 - Per document, extraction jobs run one at a time. A version that arrives while the previous is still extracting is queued (carry-over needs the previous version's values to be final).
 
 ### Extraction and evidence
+Prompt lessons from the first real-model runs (`gpt-4o-mini`): per-field hints (`FIELD_HINTS`) stop it picking the "Bill To" company as vendor; telling it that reformatting a *value* is allowed (but quotes are verbatim) stops it abstaining on `$1,985`; a worked example of a figure inside a sentence stops it giving up on narrative numbers; text values must never be reformatted (it turned `INV-2025-0847` into `2025-0847`); temperature 0 makes runs repeatable. A quote's stray edge punctuation (`.` vs `,`) is ignored when matching; anything inside must match exactly.
+
 Worker flow per job (`ExtractionOrchestrator`): claim -> read file -> parse text -> store `parsed_text` -> build prompt -> LLM call -> parse reply -> validate evidence -> save values. Each step is its own class (`JobClaimer`, `PdfTextExtractor`, `PromptBuilder`, `LlmProvider`, `parseLlmResponse`, `EvidenceValidator`, `ExtractionWriter`).
 
 - **Claim:** one atomic `UPDATE ... WHERE status='queued' OR (status='running' AND lease_until < now()) RETURNING`, so duplicate deliveries and concurrent workers cannot both run a version. The job gets a lease (`EXTRACTION_LEASE_SECONDS`) and the version goes `extracting`.
@@ -139,11 +161,15 @@ Worker flow per job (`ExtractionOrchestrator`): claim -> read file -> parse text
 
 ## 8. Versions, "live", and carry-over
 
-- Versions are never deleted. `documents.live_version_id` points to the live version; `latest_version_id` to the newest upload.
-- A version, including v1, goes live only when every value in it has an effective review (approved, corrected, or carried over).
-- Identical normalized text (layout-only change): skip the LLM, create the version, copy values as carried over, and still require review before it goes live. An auto-approve settings switch is a future task (`future-tasks.md`).
-- Normalization: Unicode NFKC, collapse whitespace, strip page/line breaks and hyphenation. Evidence is hashed on the normalized quote.
-- Per field: same evidence hash and same extracted value as the previous version: copy the review as `carried_over`. Otherwise the value is `pending` and keeps a reference to the previous value and review so the reviewer sees what changed.
+- Versions are never deleted. `documents.live_version_id` points to the live version; `latest_version_id` to the newest verified upload. Only the latest version can be reviewed.
+- A version goes live only when every value in it has a review (approved, corrected, or carried over): `markLiveIfFullyReviewed` in `@app/db`, used by the API after each review and by the worker when every value of a new version carries over. A newer live version is never replaced by an older one.
+- **What a new version is compared with:** the most recent earlier version of the same document that finished extracting (skipping failed ones).
+- **Same evidence = same hash.** `evidence_hash` is the SHA-256 of the *normalized* evidence quote (NFKC, typographic quotes and dashes folded, whitespace and line breaks collapsed, case kept). A document whose text shifted around, was re-wrapped, or gained unrelated sentences still produces the same hash for an untouched quote. An edited word, number or capitalisation does not.
+- **Per field** (`CarryOverPlanner`, pure and unit-tested): if the value AND the evidence hash are equal to the previous version's and the previous value has a review, the review is copied as `carried_over` (same reviewer, `carried_from_review_id` points at the original, a correction and its note come along). Otherwise the value is `pending`. Either way `prev_value_id` links to the previous value, so the UI can show what it was and how it had been reviewed.
+- **Gaps are never carried over.** With no evidence there is nothing to compare, and "confirmed missing" may no longer be true.
+- **Identical text** (equal normalized text hash, so only layout changed): the model is not called. The previous values are copied (offsets recomputed in the new layout) and **still go through review**, per the product decision; carrying their reviews is a one-flag change (`carryReviews`) for the future auto-approve setting. An `extraction_runs` row records that no model was used.
+- All of it is written in the same transaction that marks the version `extracted` (values, carried reviews, live pointer), so a crash cannot leave a version half-carried.
+- **A version uploaded during extraction** is queued and runs after the previous one finishes (M4), so the comparison always sees final values; if the previous one was never reviewed there is nothing to carry and all of the new version's values are pending (still linked to the previous ones).
 
 ## 9. Database structure
 
@@ -159,9 +185,41 @@ Worker flow per job (`ExtractionOrchestrator`): claim -> read file -> parse text
 
 Multiple reviewers: any reviewer can act; latest action wins and history is kept. No locking or coordination yet (documented limitation).
 
+## 9b. Running in Docker
+
+`docker compose up` (or `scripts/up.sh`) starts everything; data lives in `./data` (Postgres, uploads, logs).
+
+| Service | Image | Role |
+|---|---|---|
+| `postgres`, `redis` | official | system of record; queue |
+| `migrate` | `docker/migrate.Dockerfile` | one-shot: `prisma migrate deploy` + demo users, then exits |
+| `seed` | `docker/api.Dockerfile` | one-shot: version 1 of the sample documents (idempotent), then exits |
+| `api` | `docker/api.Dockerfile` | REST API on :3000 (health check `GET /health`) |
+| `worker` | `docker/worker.Dockerfile` | extraction; `stop_grace_period: 30s` so a restart lets an in-flight job finish |
+| `web` | `docker/web.Dockerfile` | nginx on :8080: serves the SPA and proxies `/api` to the API |
+| `mock-llm` | `docker/mock-llm.Dockerfile` | optional (`--profile mock`): free rule-based stand-in for the OpenAI API |
+
+- Each service has its own Dockerfile (multi-stage; only the workspace packages that service needs are installed and built). Ordering uses `depends_on` with health checks and `service_completed_successfully`.
+- The browser sees one origin: nginx proxies `/api/` to `api:3000` using Docker's DNS with a variable `proxy_pass`, so the API can be restarted or recreated without restarting nginx. The API runs with `COOKIE_PATH_PREFIX=/api` and `STORAGE_PUBLIC_BASE_URL=<PUBLIC_URL>/api` so cookies and signed upload URLs match the browser's view.
+- `scripts/up.sh [service...]` starts all or some services, sets `DOCKER_UID/GID` so containers run as you (files in `./data` stay yours), and enables the mock LLM when `.env` has no `OPENAI_API_KEY`. `scripts/down.sh [service...]` stops them. `scripts/chaos-docker.sh` kills and restarts workers and Redis mid-extraction and checks recovery.
+- Worker lease defaults to 30 s (renewed every 10 s while healthy), so a killed worker's job is recovered within about half a minute.
+
 ## 10. Configuration (env)
 
 `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `COOKIE_PATH_PREFIX`, `ALLOWED_ORIGINS`, `SEED_USER_PASSWORD`, `TEST_DATABASE_URL`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `LLM_TEMPERATURE` (optional), `LLM_TIMEOUT_MS`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `WORKER_CONCURRENCY`, `EXTRACTION_LEASE_SECONDS`, `SWEEP_INTERVAL_MS`, `MAX_EXTRACTION_ATTEMPTS`, `REQUEUE_GRACE_SECONDS`, `QUEUE_LOCK_DURATION_MS`, `QUEUE_STALLED_INTERVAL_MS`, `MAX_PARSED_TEXT_CHARS`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
+
+## 10b. Frontend
+
+React 18 + Vite + TanStack Query + React Router, in `frontend/web`, served as static files; it calls `/api` (Vite proxy in dev, nginx in production) so cookies stay first-party.
+
+- **Auth**: `GET /auth/me` on load; on a 401 the client refreshes once (single-flight, so parallel requests share one refresh) and replays; if the refresh fails the session is over and the user is sent to sign-in. Login/refresh/logout 401s are never retried.
+- **Errors**: 403 and 404 and 5xx/network failures render a full-page message with a "Go to home page" button (plus "Try again" for server errors); 400/409/422 on an action show inline on the card; the upload page and `/upload` route are not rendered at all for non-creators.
+- **Roles in the UI** (`auth/roles.ts`): creator: upload + new version + review + retry; reviewer: review + retry; read-only: read. The server enforces the same rules; the UI only hides what would be refused.
+- **Live updates**: polling, every 3 s, only while some document is queued, extracting or uploading; idle screens do not poll (they refetch on window focus). Extraction takes seconds to a minute and only the viewer of a document cares, so streaming would add a connection type for little gain.
+- **List**: sorted by what needs a human (needs review, then failed, then processing, then done) with a summary strip, so the first screen answers "what needs my attention?".
+- **Detail**: values split into "Needs review" and "Reviewed"; each card shows the value beside its exact quote; selecting one highlights the quote in the version's source text using the stored offsets; gaps show their reason; corrections show the original struck through; older versions are read-only.
+- **Uploads**: signed-URL flow (reserve, PUT straight to storage, complete).
+- **Dev**: `scripts/dev.sh` runs everything. The browser sees the API under `/api`, so for the dev server the API runs with `COOKIE_PATH_PREFIX=/api` and `STORAGE_PUBLIC_BASE_URL=http://localhost:5173/api` (the script sets both; plain `.env` keeps direct-API values so the API tests are unaffected).
 
 ## 11. Known risks
 
@@ -180,6 +238,11 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 - Not yet verified against live providers (no API key in the dev environment): the OpenAI/Claude adapters are covered by request/response-shape tests with fake clients only. Confirm `OPENAI_MODEL` / `ANTHROPIC_MODEL` ids and run one real extraction before relying on them.
 - If a worker is frozen (not dead) past its lease, another worker can re-claim; the single-writer guard in `ExtractionWriter` still prevents duplicate values or a stale overwrite, at the cost of a second LLM call.
 - The chaos suite (`pnpm e2e`) runs `FLUSHALL` on the Redis at `TEST_REDIS_URL` (it wipes every DB there, including dev queue entries, which the sweeper republishes) and `docker compose restart redis`. Run it against the compose Redis, not a shared one.
+- The dev script uses your `.env` LLM settings: with a real `OPENAI_API_KEY` it makes real (paid) calls; with none it uses a local mock whose answers come from simple rules, not a model.
+- The review UI has only been exercised in jsdom with a mocked API, plus the real API through the Vite proxy by hand; no real-browser test yet (M7).
+- `gpt-4o-mini` extraction quality depends on the prompt; the first prompt left 7 of 16 fields as gaps. Re-check quality when changing models.
+- Containers run as the host user (`DOCKER_UID/GID`) so bind-mounted `./data` stays writable. Raw `docker compose up` (without `scripts/up.sh`) assumes uid/gid 1000, which is right for most Linux hosts and irrelevant on Docker Desktop for Mac.
+- Images were built and tested on one machine with a warm cache; a from-scratch build on a fresh clone has not been timed.
 - Host ports 5433 (Postgres) and 6380 (Redis) are used to avoid clashing with local installs on 5432/6379.
 - Relative paths in `.env` (`./data/uploads`, `./fixtures`) are relative to the repo root; run CLIs from there or use absolute paths (Docker will).
 - A rejected version keeps `status=queued`; consumers must read `upload_status` first (the API will expose a derived status in M5).

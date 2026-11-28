@@ -9,3 +9,13 @@ describe("DOCUMENT_FIELDS", () => {
     expect(DOCUMENT_FIELDS).toEqual(expected);
   });
 });
+
+import { FIELD_HINTS } from "./index";
+
+describe("FIELD_HINTS", () => {
+  it("describes every field of every document type, and nothing else", () => {
+    for (const [type, fields] of Object.entries(DOCUMENT_FIELDS)) {
+      expect(Object.keys(FIELD_HINTS[type as keyof typeof FIELD_HINTS]).sort(), type).toEqual(fields.map((f) => f.field).sort());
+    }
+  });
+});

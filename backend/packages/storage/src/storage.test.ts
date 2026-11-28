@@ -100,6 +100,10 @@ describe("createStorage / loadStorageConfig", () => {
     const s: StorageAdapter = createStorage(loadStorageConfig({ STORAGE_SIGNING_SECRET: secret } as NodeJS.ProcessEnv));
     expect(s).toBeInstanceOf(LocalStorageAdapter);
   });
+  it("treats empty S3 settings (as docker compose passes them) as unset", () => {
+    const c = loadStorageConfig({ STORAGE_DRIVER: "s3", S3_BUCKET: "b", S3_ENDPOINT: "", S3_ACCESS_KEY_ID: "", S3_SECRET_ACCESS_KEY: "" } as NodeJS.ProcessEnv);
+    expect(c).toMatchObject({ driver: "s3", endpoint: undefined, accessKeyId: undefined, secretAccessKey: undefined });
+  });
   it("selects the s3 driver and requires a bucket", () => {
     expect(() => loadStorageConfig({ STORAGE_DRIVER: "s3" } as NodeJS.ProcessEnv)).toThrow(/S3_BUCKET/);
     expect(createStorage(loadStorageConfig({ STORAGE_DRIVER: "s3", S3_BUCKET: "b" } as NodeJS.ProcessEnv))).toBeInstanceOf(S3StorageAdapter);

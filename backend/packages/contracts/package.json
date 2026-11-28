@@ -4,7 +4,16 @@
   "private": true,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "scripts": { "build": "tsc -p tsconfig.json", "test": "vitest run --passWithNoTests", "lint": "eslint src" },
-  "dependencies": { "zod": "^3.24.0" },
-  "devDependencies": { "@app/config": "workspace:*" }
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "zod": "^3.24.0",
+    "@asteasolutions/zod-to-openapi": "^7.3.0"
+  },
+  "devDependencies": {
+    "@app/config": "workspace:*"
+  }
 }

@@ -4,18 +4,17 @@
   "private": true,
   "scripts": {
     "test:e2e": "vitest run",
-    "mock-openai": "tsx src/mock-openai-cli.ts",
     "lint": "eslint src test"
   },
   "dependencies": {
     "@app/contracts": "workspace:*",
     "@app/db": "workspace:*",
-    "ioredis": "^5.4.0"
+    "ioredis": "^5.4.0",
+    "@app/mock-llm": "workspace:*"
   },
   "devDependencies": {
     "@app/api": "workspace:*",
     "@app/worker": "workspace:*",
-    "@types/node": "^22.10.0",
-    "tsx": "^4.19.0"
+    "@types/node": "^22.10.0"
   }
 }

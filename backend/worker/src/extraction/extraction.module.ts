@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 import { createStorage } from "@app/storage";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
+import { CarryOverPlanner } from "../carry-over/carry-over-planner";
+import { PreviousVersionLoader } from "../carry-over/previous-version.loader";
 import { WorkerConfig } from "../config/worker-config";
 import { ClaudeProvider } from "../llm/claude.provider";
 import { LLM, type LlmProvider } from "../llm/llm-provider";
@@ -37,6 +39,8 @@ function createLlm(config: WorkerConfig): LlmProvider {
     EvidenceValidator,
     ExtractionWriter,
     JobClaimer,
+    PreviousVersionLoader,
+    CarryOverPlanner,
     LeaseKeeper,
     WorkerPublisher,
     RecoverySweeper,

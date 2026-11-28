@@ -68,9 +68,13 @@ export interface EvidenceSpan {
   end: number;
 }
 
+// Models often end a quote with a different sentence mark than the document has ("deposit." vs "deposit,").
+// Those marks at the very edges carry no meaning; everything inside the quote must still match exactly.
+const EDGE_NOISE = /^[\s.,;:]+|[\s.,;:]+$/g;
+
 /** Finds `quote` in `doc` (both compared normalized) and returns the original passage and offsets. */
 export function findEvidenceSpan(original: string, doc: NormalizedText, quote: string): EvidenceSpan | null {
-  const needle = normalizeText(quote);
+  const needle = normalizeText(quote).replace(EDGE_NOISE, "");
   if (needle.length === 0) return null;
   const at = doc.text.indexOf(needle);
   if (at === -1) return null;

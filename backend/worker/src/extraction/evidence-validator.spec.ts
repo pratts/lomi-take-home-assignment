@@ -24,6 +24,11 @@ describe("EvidenceValidator", () => {
     expect(r.gapReason).toMatch(/not found verbatim/);
   });
 
+  it("tolerates a swapped sentence mark at the end of the quote and stores the document's own wording", () => {
+    const r = one(item("invoice_number", "INV-2025-0847", "Invoice Number: INV-2025-0847."));
+    expect(r).toMatchObject({ isGap: false, evidence: "Invoice Number: INV-2025-0847" });
+  });
+
   it("rejects evidence that is only a paraphrase", () => {
     expect(one(item("vendor_name", "Vendor", "the vendor is VENDOR LLC")).isGap).toBe(true);
   });

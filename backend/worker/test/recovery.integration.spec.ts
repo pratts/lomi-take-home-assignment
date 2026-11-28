@@ -24,6 +24,7 @@ import { answer, FakeLlm } from "./helpers/fake-llm";
 const url = testDatabaseUrl;
 const redisUrl = testRedisUrl;
 const invoicePdf = readFileSync(resolve(__dirname, "../../../fixtures/documents/invoice-001.pdf"));
+const invoiceV2Pdf = readFileSync(resolve(__dirname, "../../../fixtures/documents/invoice-001.v2.pdf"));
 
 const goodInvoice = () =>
   answer([
@@ -60,11 +61,12 @@ describe.skipIf(!url)("recovery, leases and ordering (integration)", () => {
   }
 
   /** A verified version with its file stored and a queued job, as the API leaves it. */
-  async function seedVersion(docId: string, versionNo = 1, opts: { uploadStatus?: "verified" | "awaiting_upload" } = {}) {
+  async function seedVersion(docId: string, versionNo = 1, opts: { uploadStatus?: "verified" | "awaiting_upload"; pdf?: Buffer } = {}) {
     const fileKey = `documents/${docId}/v${versionNo}-${++n}.pdf`;
-    await storage.put(fileKey, invoicePdf);
+    const pdf = opts.pdf ?? invoicePdf;
+    await storage.put(fileKey, pdf);
     const version = await prisma.documentVersion.create({
-      data: { documentId: docId, versionNo, filename: "f.pdf", fileKey, sizeBytes: invoicePdf.length, uploadStatus: opts.uploadStatus ?? "verified", sha256: "x" },
+      data: { documentId: docId, versionNo, filename: "f.pdf", fileKey, sizeBytes: pdf.length, uploadStatus: opts.uploadStatus ?? "verified", sha256: "x" },
     });
     const job = await prisma.extractionJob.create({ data: { versionId: version.id } });
     return { versionId: version.id, jobId: job.id };
@@ -240,7 +242,7 @@ describe.skipIf(!url)("recovery, leases and ordering (integration)", () => {
       const { orchestrator } = await boot();
       const doc = await seedDoc();
       const v1 = await seedVersion(doc, 1);
-      const v2 = await seedVersion(doc, 2);
+      const v2 = await seedVersion(doc, 2, { pdf: invoiceV2Pdf }); // a real revision, so the model is asked again
 
       expect(await orchestrator.run(v2.versionId)).toBe("blocked");
       expect(llm.calls).toHaveLength(0);

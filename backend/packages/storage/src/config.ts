@@ -26,10 +26,10 @@ export function loadStorageConfig(env: NodeJS.ProcessEnv = process.env): Storage
       driver: "s3",
       bucket: e.S3_BUCKET,
       region: e.S3_REGION,
-      endpoint: e.S3_ENDPOINT,
+      endpoint: e.S3_ENDPOINT || undefined,
       forcePathStyle: e.S3_FORCE_PATH_STYLE === "true",
-      accessKeyId: e.S3_ACCESS_KEY_ID,
-      secretAccessKey: e.S3_SECRET_ACCESS_KEY,
+      accessKeyId: e.S3_ACCESS_KEY_ID || undefined,
+      secretAccessKey: e.S3_SECRET_ACCESS_KEY || undefined,
     };
   }
   if (!e.STORAGE_SIGNING_SECRET || e.STORAGE_SIGNING_SECRET.length < 32) {

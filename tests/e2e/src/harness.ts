@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import IORedis from "ioredis";
 import { PrismaClient, Role, hashPassword } from "@app/db";
-import { MockOpenAi } from "./mock-openai";
+import { MockOpenAi } from "@app/mock-llm";
 
 export const ROOT = resolve(__dirname, "../../..");
 export const fixture = (name: string): Buffer => readFileSync(join(ROOT, "fixtures/documents", name));
@@ -183,6 +183,17 @@ export class Harness {
     const res = await fetch(`${this.base}/documents${documentId ? `/${documentId}/versions` : ""}`, { method: "POST", headers: { cookie: this.cookie }, body: form });
     if (res.status !== 201) throw new Error(`upload failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as UploadResult;
+  }
+
+  async getJson<T>(path: string): Promise<T> {
+    const res = await fetch(`${this.base}${path}`, { headers: { cookie: this.cookie } });
+    if (!res.ok) throw new Error(`GET ${path} -> ${res.status}`);
+    return (await res.json()) as T;
+  }
+
+  async review(valueId: string, body: object): Promise<{ status: number; json: { versionIsLive?: boolean } }> {
+    const res = await fetch(`${this.base}/values/${valueId}/review`, { method: "POST", headers: { cookie: this.cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, json: (await res.json()) as { versionIsLive?: boolean } };
   }
 
   async retry(versionId: string): Promise<number> {

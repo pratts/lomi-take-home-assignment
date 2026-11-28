@@ -7,3 +7,6 @@
 - Real identity provider (replace the local JWT issuer); user registration and admin UI.
 - Streaming (SSE) instead of polling for status updates.
 - Terraform for deployment.
+- Run the containers with `read_only` filesystems and a non-root user on named volumes (today they run as the host user so `./data` stays yours).
+- Carry over a reviewed gap ("confirmed missing") when the surrounding text is provably unchanged.
+- Compare against more than the previous version (e.g. the last *live* version) when versions fail or are skipped.

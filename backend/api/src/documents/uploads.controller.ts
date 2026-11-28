@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, HttpCode, Param, ParseUUIDPipe, Post } from "@nestjs/common";
 import { createUploadSchema, createVersionUploadSchema, type CreateUploadDto, type CreateVersionUploadDto } from "@app/contracts";
 import { CurrentUser, type RequestUser } from "../auth/decorators/current-user";
 import { MinRole } from "../auth/decorators/min-role";
@@ -29,7 +29,7 @@ export class UploadsController {
   @Post("versions/:id/complete")
   @HttpCode(200)
   @MinRole("creator")
-  complete(@Param("id") id: string, @CurrentUser() user: RequestUser): Promise<CompletionResult> {
+  complete(@Param("id", ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser): Promise<CompletionResult> {
     return this.completion.complete(id, user.id);
   }
 }

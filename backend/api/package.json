@@ -4,7 +4,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node dist/openapi/generate.js",
     "start": "node dist/main.js",
     "dev": "tsc -p tsconfig.json --watch",
     "test": "vitest run",
@@ -27,7 +27,8 @@
     "bullmq": "^5.34.0",
     "express": "^5.0.0",
     "ioredis": "^5.4.0",
-    "@app/queue": "workspace:*"
+    "@app/queue": "workspace:*",
+    "@asteasolutions/zod-to-openapi": "^7.3.0"
   },
   "devDependencies": {
     "@app/config": "workspace:*",

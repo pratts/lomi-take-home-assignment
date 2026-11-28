@@ -4,3 +4,4 @@ packages:
   - "frontend/*"
   - "documents/scripts"
   - "tests/e2e"
+  - "tests/mock-llm"
