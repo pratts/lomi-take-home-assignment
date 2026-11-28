@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.turbo/
+.env
+*.log
+data/postgres/*
+data/uploads/*
+data/logs/*
+!data/**/.gitkeep
+*.jsonl

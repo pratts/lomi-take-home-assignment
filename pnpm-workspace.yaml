@@ -1,0 +1,4 @@
+packages:
+  - "backend/*"
+  - "backend/packages/*"
+  - "frontend/*"
