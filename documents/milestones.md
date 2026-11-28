@@ -40,10 +40,13 @@ Mark tasks `[x]` as they are completed.
 - Tests (fake LLM in CI): hallucinated evidence becomes a gap, LLM error becomes `failed`, double run creates no duplicates.
 
 ## M4. Resilience
-- [ ] Job leases and recovery sweeper (boot + interval)
-- [ ] Per-document serial execution
-- [ ] Chaos script: `FLUSHALL` and container kill mid-extraction, assert nothing lost or stuck
+- [x] Job leases and recovery sweeper (boot + interval)
+- [x] Per-document serial execution
+- [x] Chaos suite (`tests/e2e`, `pnpm e2e`): real API + worker processes, mock LLM; `FLUSHALL`, `SIGKILL`, real `docker compose restart redis`, LLM outage + retry, crash loop, ordering
+- [x] Shared `@app/queue` publisher; lease heartbeat; stale-queue-entry replacement; BullMQ lock/stall tuning
 - Tests: expired lease reset, missing-in-Redis re-enqueue.
+
+- Still to do for the Docker variant (M7): run the same scenarios with `docker compose restart worker` once the app images exist.
 
 ## M5. Review API and UI
 - [ ] `GET /documents`, `GET /documents/:id`, `POST /values/:id/review`, `GET /documents/:id/progress`, version history

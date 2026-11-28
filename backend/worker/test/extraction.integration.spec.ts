@@ -43,7 +43,7 @@ describe.skipIf(!url)("extraction (integration: Postgres + Redis + real PDFs + f
   let orchestrator: ExtractionOrchestrator;
   let n = 0;
 
-  const config = () => new WorkerConfig({ REDIS_URL: redisUrl, OPENAI_API_KEY: "test-key", OPENAI_MODEL: "test-model", EXTRACTION_LEASE_SECONDS: "300" } as NodeJS.ProcessEnv);
+  const config = () => new WorkerConfig({ REDIS_URL: redisUrl, OPENAI_API_KEY: "test-key", OPENAI_MODEL: "test-model", EXTRACTION_LEASE_SECONDS: "300", SWEEP_INTERVAL_MS: "0" } as NodeJS.ProcessEnv);
 
   async function boot(withQueueWorker = false) {
     const builder = Test.createTestingModule({ imports: [ExtractionModule] })

@@ -115,7 +115,12 @@ Deployment constraint: Railway volumes attach to a single service, so the API an
 - Redis holds only BullMQ job messages and is disposable.
 - Enqueue: version row + job row are written in one DB transaction, then the job is added to BullMQ with the deterministic id `extract-<versionId>`.
 - Worker claims a job with `UPDATE ... WHERE status='queued' RETURNING` and takes a lease. A concurrent run exits.
-- Recovery sweeper (worker, on boot and every ~30s): re-enqueues `queued` jobs missing from Redis; resets `extracting` jobs with an expired lease to `queued`, or to `failed` after N attempts. The lease is the authority over BullMQ stalled-job detection.
+- **Leases:** claiming a job sets `lease_until = now + EXTRACTION_LEASE_SECONDS` and `attempts += 1`. While the worker is healthy a heartbeat renews the lease every third of the lease period, so a slow LLM call is not mistaken for a crash. A dead worker stops renewing and the lease expires. The Postgres lease is the authority; BullMQ's own lock/stall detection is tuned shorter (`QUEUE_LOCK_DURATION_MS`, `QUEUE_STALLED_INTERVAL_MS`) only to bound how long Redis keeps a dead worker's entry.
+- **Recovery sweeper** (`RecoverySweeper`, in every worker; on boot and every `SWEEP_INTERVAL_MS`). Postgres wins whenever the two disagree:
+  1. *Worker died mid-job* (`running` with an expired lease): the job and version go back to `queued` and the job is republished, replacing any stale queue entry the dead worker left (BullMQ would otherwise drop the publish as a duplicate id). After `MAX_EXTRACTION_ATTEMPTS` the version is marked `failed` ("worker stopped responding") so a crash loop ends in a visible, retryable state instead of looping.
+  2. *Redis lost the message* (FLUSHALL, restart, failed publish): every `queued` job of a verified upload older than `REQUEUE_GRACE_SECONDS` is published again. The grace avoids racing the API, which is still mid-enqueue for a brand-new job.
+  Every step is a conditional update or an idempotent publish, so several sweepers can run at once.
+- **Ordering per document:** the claim itself refuses a version while an earlier version of the same document is `queued` or `extracting` (carry-over needs the earlier values to be final). A refused job stays `queued`; when a version finishes, the worker immediately publishes the next queued version of that document, and the sweeper covers a lost wake-up. A *failed* earlier version does not block later ones.
 - Idempotency: `UNIQUE(version_id, field)` on `extracted_values`; deterministic job ids.
 - Failures are states: an LLM/parse error sets the version `failed` with the error stored; retry re-queues it.
 - A `FLUSHALL` loses only queue messages; the sweeper rebuilds them from Postgres.
@@ -156,13 +161,13 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 
 ## 10. Configuration (env)
 
-`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `COOKIE_PATH_PREFIX`, `ALLOWED_ORIGINS`, `SEED_USER_PASSWORD`, `TEST_DATABASE_URL`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `LLM_TEMPERATURE` (optional), `LLM_TIMEOUT_MS`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `WORKER_CONCURRENCY`, `EXTRACTION_LEASE_SECONDS`, `MAX_PARSED_TEXT_CHARS`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
+`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `COOKIE_PATH_PREFIX`, `ALLOWED_ORIGINS`, `SEED_USER_PASSWORD`, `TEST_DATABASE_URL`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL`, `LLM_TEMPERATURE` (optional), `LLM_TIMEOUT_MS`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `WORKER_CONCURRENCY`, `EXTRACTION_LEASE_SECONDS`, `SWEEP_INTERVAL_MS`, `MAX_EXTRACTION_ATTEMPTS`, `REQUEUE_GRACE_SECONDS`, `QUEUE_LOCK_DURATION_MS`, `QUEUE_STALLED_INTERVAL_MS`, `MAX_PARSED_TEXT_CHARS`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
 
 ## 11. Known risks
 
 - LLM quotes can differ from parsed text in whitespace or ligatures: compare normalized text, store the original span.
 - Redis/Postgres drift: the sweeper is the single reconciler.
-- BullMQ stalled detection vs our lease: lease is the authority.
+- BullMQ stalled detection vs our lease: lease is the authority; BullMQ's lock is shortened so a killed worker's stale entry clears in seconds, and the sweeper replaces it when it recovers the job.
 - `parsed_text` per version bloats the table at scale: move to object storage later.
 - A local JWT issuer is not production auth.
 - LLM cost and non-determinism: runs are stored, temperature 0.
@@ -173,7 +178,8 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 - Integration tests need `TEST_DATABASE_URL` (the server; each package creates and uses its own database, e.g. `app_test_api`, `app_test_worker`) and a Redis (`TEST_REDIS_URL`, DB 14 for api, 15 for worker). They are skipped when `TEST_DATABASE_URL` is unset.
 - The worker compiles with `module: nodenext` because `unpdf` is ESM-only; it needs Node >= 22.12 (`require` of ESM).
 - Not yet verified against live providers (no API key in the dev environment): the OpenAI/Claude adapters are covered by request/response-shape tests with fake clients only. Confirm `OPENAI_MODEL` / `ANTHROPIC_MODEL` ids and run one real extraction before relying on them.
-- The worker does not heartbeat its lease; a very slow LLM call longer than `EXTRACTION_LEASE_SECONDS` could be re-claimed (M4 adds the sweeper and the single-writer guard already prevents duplicate values).
+- If a worker is frozen (not dead) past its lease, another worker can re-claim; the single-writer guard in `ExtractionWriter` still prevents duplicate values or a stale overwrite, at the cost of a second LLM call.
+- The chaos suite (`pnpm e2e`) runs `FLUSHALL` on the Redis at `TEST_REDIS_URL` (it wipes every DB there, including dev queue entries, which the sweeper republishes) and `docker compose restart redis`. Run it against the compose Redis, not a shared one.
 - Host ports 5433 (Postgres) and 6380 (Redis) are used to avoid clashing with local installs on 5432/6379.
 - Relative paths in `.env` (`./data/uploads`, `./fixtures`) are relative to the repo root; run CLIs from there or use absolute paths (Docker will).
 - A rejected version keeps `status=queued`; consumers must read `upload_status` first (the API will expose a derived status in M5).

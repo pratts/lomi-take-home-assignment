@@ -13,8 +13,10 @@ import { EvidenceValidator } from "./evidence-validator";
 import { toSafeMessage } from "./error-message";
 import { ExtractionWriter } from "./extraction-writer";
 import { JobClaimer } from "./job-claimer";
+import { LeaseKeeper } from "./lease-keeper";
+import { WorkerPublisher } from "../queue/extraction-publisher.service";
 
-export type RunOutcome = "extracted" | "failed" | "skipped";
+export type RunOutcome = "extracted" | "failed" | "skipped" | "blocked";
 
 /** Runs one extraction end to end by coordinating the single-purpose pieces. Never throws for extraction failures. */
 @Injectable()
@@ -27,6 +29,8 @@ export class ExtractionOrchestrator {
     private readonly prompts: PromptBuilder,
     private readonly validator: EvidenceValidator,
     private readonly writer: ExtractionWriter,
+    private readonly leases: LeaseKeeper,
+    private readonly publisher: WorkerPublisher,
     private readonly config: WorkerConfig,
     @Inject(STORAGE) private readonly storage: StorageAdapter,
     @Inject(PDF_TEXT_EXTRACTOR) private readonly pdf: PdfTextExtractor,
@@ -35,18 +39,46 @@ export class ExtractionOrchestrator {
 
   async run(versionId: string): Promise<RunOutcome> {
     const claim = await this.claimer.claim(versionId);
-    if (!claim) {
+    if (claim.kind === "blocked") {
+      // Re-published when the earlier version finishes (see enqueueNext) or by the sweeper.
+      this.logger.log(`version ${versionId}: waiting for an earlier version of the same document`);
+      return "blocked";
+    }
+    if (claim.kind === "unavailable") {
       this.logger.log(`version ${versionId}: nothing to claim (already running, done or failed)`);
       return "skipped";
     }
+
+    const stopLease = this.leases.start(claim.jobId);
+    let outcome: RunOutcome;
     try {
       await this.extract(versionId);
-      return "extracted";
+      outcome = "extracted";
     } catch (err) {
       const message = toSafeMessage(err);
       this.logger.warn(`version ${versionId}: extraction failed: ${message}`);
       await this.writer.fail(versionId, claim.jobId, message);
-      return "failed";
+      outcome = "failed";
+    } finally {
+      stopLease();
+    }
+    await this.enqueueNext(versionId);
+    return outcome;
+  }
+
+  /** A finished version unblocks the next queued version of the same document. */
+  private async enqueueNext(versionId: string): Promise<void> {
+    try {
+      const done = await this.prisma.documentVersion.findUnique({ where: { id: versionId }, select: { documentId: true } });
+      if (!done) return;
+      const next = await this.prisma.extractionJob.findFirst({
+        where: { status: "queued", version: { documentId: done.documentId, uploadStatus: "verified" } },
+        orderBy: { version: { versionNo: "asc" } },
+        select: { versionId: true },
+      });
+      if (next) await this.publisher.enqueue(next.versionId);
+    } catch (err) {
+      this.logger.warn(`could not schedule the next version: ${(err as Error).message}`); // the sweeper will
     }
   }
 

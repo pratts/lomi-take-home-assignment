@@ -4,6 +4,11 @@ const schema = z.object({
   REDIS_URL: z.string().default("redis://localhost:6379"),
   WORKER_CONCURRENCY: z.coerce.number().int().positive().default(2),
   EXTRACTION_LEASE_SECONDS: z.coerce.number().int().positive().default(300),
+  SWEEP_INTERVAL_MS: z.coerce.number().int().nonnegative().default(30_000),
+  MAX_EXTRACTION_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  REQUEUE_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(10),
+  QUEUE_LOCK_DURATION_MS: z.coerce.number().int().positive().default(15_000),
+  QUEUE_STALLED_INTERVAL_MS: z.coerce.number().int().positive().default(10_000),
   MAX_PARSED_TEXT_CHARS: z.coerce.number().int().positive().default(200_000),
   LLM_PROVIDER: z.enum(["openai", "claude"]).default("openai"),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(90_000),
@@ -19,6 +24,14 @@ export class WorkerConfig {
   readonly redisUrl: string;
   readonly concurrency: number;
   readonly leaseSeconds: number;
+  /** 0 disables the recovery sweeper. */
+  readonly sweepIntervalMs: number;
+  readonly maxAttempts: number;
+  /** A queued job younger than this is left alone: its publisher may still be mid-enqueue. */
+  readonly requeueGraceSeconds: number;
+  /** How long a dead worker's job stays "active" in BullMQ before it is noticed. Postgres leases are the authority; these only bound Redis-side staleness. */
+  readonly queueLockDurationMs: number;
+  readonly queueStalledIntervalMs: number;
   readonly maxParsedTextChars: number;
   readonly llm: {
     provider: "openai" | "claude";
@@ -34,6 +47,11 @@ export class WorkerConfig {
     this.redisUrl = e.REDIS_URL;
     this.concurrency = e.WORKER_CONCURRENCY;
     this.leaseSeconds = e.EXTRACTION_LEASE_SECONDS;
+    this.sweepIntervalMs = e.SWEEP_INTERVAL_MS;
+    this.maxAttempts = e.MAX_EXTRACTION_ATTEMPTS;
+    this.requeueGraceSeconds = e.REQUEUE_GRACE_SECONDS;
+    this.queueLockDurationMs = e.QUEUE_LOCK_DURATION_MS;
+    this.queueStalledIntervalMs = e.QUEUE_STALLED_INTERVAL_MS;
     this.maxParsedTextChars = e.MAX_PARSED_TEXT_CHARS;
 
     const prefix = e.LLM_PROVIDER === "openai" ? "OPENAI" : "ANTHROPIC";

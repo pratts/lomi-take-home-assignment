@@ -3,7 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "main": "dist/main.js",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
@@ -24,7 +26,8 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "unpdf": "^2.2.3",
-    "zod": "^3.24.0"
+    "zod": "^3.24.0",
+    "@app/queue": "workspace:*"
   },
   "devDependencies": {
     "@app/config": "workspace:*",

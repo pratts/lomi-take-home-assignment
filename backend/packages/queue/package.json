@@ -1,0 +1,10 @@
+{
+  "name": "@app/queue",
+  "version": "0.0.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": { "build": "tsc -p tsconfig.json", "test": "vitest run", "lint": "eslint src" },
+  "dependencies": { "@app/contracts": "workspace:*", "bullmq": "^5.34.0", "ioredis": "^5.4.0" },
+  "devDependencies": { "@app/config": "workspace:*", "@types/node": "^22.10.0" }
+}

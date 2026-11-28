@@ -16,6 +16,9 @@ import { EvidenceValidator } from "./evidence-validator";
 import { ExtractionOrchestrator } from "./extraction-orchestrator";
 import { ExtractionWriter } from "./extraction-writer";
 import { JobClaimer } from "./job-claimer";
+import { LeaseKeeper } from "./lease-keeper";
+import { RecoverySweeper } from "./recovery-sweeper";
+import { WorkerPublisher } from "../queue/extraction-publisher.service";
 
 function createLlm(config: WorkerConfig): LlmProvider {
   const { provider, apiKey, model, timeoutMs, temperature, baseUrl } = config.llm;
@@ -34,9 +37,12 @@ function createLlm(config: WorkerConfig): LlmProvider {
     EvidenceValidator,
     ExtractionWriter,
     JobClaimer,
+    LeaseKeeper,
+    WorkerPublisher,
+    RecoverySweeper,
     ExtractionOrchestrator,
     ExtractionWorkerService,
   ],
-  exports: [ExtractionOrchestrator],
+  exports: [ExtractionOrchestrator, RecoverySweeper],
 })
 export class ExtractionModule {}

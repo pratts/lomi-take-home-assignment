@@ -3,3 +3,4 @@ packages:
   - "backend/packages/*"
   - "frontend/*"
   - "documents/scripts"
+  - "tests/e2e"

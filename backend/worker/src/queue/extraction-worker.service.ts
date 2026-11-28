@@ -23,6 +23,9 @@ export class ExtractionWorkerService implements OnModuleInit, OnModuleDestroy {
     this.worker = new Worker<ExtractionJobData>(EXTRACTION_QUEUE, async (job) => void (await this.orchestrator.run(job.data.versionId)), {
       connection: this.connection,
       concurrency: this.config.concurrency,
+      lockDuration: this.config.queueLockDurationMs,
+      stalledInterval: this.config.queueStalledIntervalMs,
+      maxStalledCount: 5,
     });
     this.worker.on("error", (err) => this.logger.warn(`worker: ${err.message}`));
     this.worker.on("failed", (job, err) => this.logger.error(`job ${job?.id} crashed: ${err.message}`));
