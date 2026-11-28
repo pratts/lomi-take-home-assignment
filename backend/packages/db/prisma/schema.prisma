@@ -1,0 +1,209 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  creator
+  reviewer
+  read_only
+}
+
+enum UploadStatus {
+  awaiting_upload
+  uploaded
+  verified
+  rejected
+}
+
+enum VersionStatus {
+  queued
+  extracting
+  extracted
+  failed
+}
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+}
+
+enum ReviewAction {
+  approved
+  corrected
+  carried_over
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         Role
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  refreshTokens RefreshToken[]
+  reviews       Review[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  familyId  String    @map("family_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([familyId])
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Document {
+  id              String   @id
+  type            String
+  title           String
+  liveVersionId   String?  @unique @map("live_version_id") @db.Uuid
+  latestVersionId String?  @unique @map("latest_version_id") @db.Uuid
+  createdBy       String?  @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  versions      DocumentVersion[]
+  liveVersion   DocumentVersion?  @relation("LiveVersion", fields: [liveVersionId], references: [id])
+  latestVersion DocumentVersion?  @relation("LatestVersion", fields: [latestVersionId], references: [id])
+
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id           String        @id @default(uuid()) @db.Uuid
+  documentId   String        @map("document_id")
+  versionNo    Int           @map("version_no")
+  fileKey      String        @map("file_key")
+  sizeBytes    BigInt        @map("size_bytes")
+  sha256       String?
+  uploadStatus UploadStatus  @default(awaiting_upload) @map("upload_status")
+  textHash     String?       @map("text_hash")
+  parsedText   String?       @map("parsed_text")
+  status       VersionStatus @default(queued)
+  error        String?
+  uploadedBy   String?       @map("uploaded_by") @db.Uuid
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  document       Document  @relation(fields: [documentId], references: [id])
+  liveOf         Document? @relation("LiveVersion")
+  latestOf       Document? @relation("LatestVersion")
+  jobs           ExtractionJob[]
+  runs           ExtractionRun[]
+  values         ExtractedValue[]
+  reviews        Review[]
+
+  @@unique([documentId, versionNo])
+  @@map("document_versions")
+}
+
+model ExtractionJob {
+  id         String    @id @default(uuid()) @db.Uuid
+  versionId  String    @map("version_id") @db.Uuid
+  status     JobStatus @default(queued)
+  attempts   Int       @default(0)
+  leaseUntil DateTime? @map("lease_until")
+  error      String?
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  version DocumentVersion @relation(fields: [versionId], references: [id])
+
+  @@index([status, leaseUntil])
+  @@map("extraction_jobs")
+}
+
+model ExtractionRun {
+  id          String   @id @default(uuid()) @db.Uuid
+  versionId   String   @map("version_id") @db.Uuid
+  provider    String
+  model       String
+  prompt      String
+  rawResponse String?  @map("raw_response")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  version DocumentVersion @relation(fields: [versionId], references: [id])
+
+  @@index([versionId])
+  @@map("extraction_runs")
+}
+
+// Immutable after extraction. Corrections live in Review, never here.
+model ExtractedValue {
+  id           String   @id @default(uuid()) @db.Uuid
+  versionId    String   @map("version_id") @db.Uuid
+  field        String
+  value        String?
+  evidence     String?
+  evidenceHash String?  @map("evidence_hash")
+  isGap        Boolean  @default(false) @map("is_gap")
+  gapReason    String?  @map("gap_reason")
+  prevValueId  String?  @map("prev_value_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  version   DocumentVersion @relation(fields: [versionId], references: [id])
+  prevValue ExtractedValue?  @relation("PrevValue", fields: [prevValueId], references: [id])
+  nextValues ExtractedValue[] @relation("PrevValue")
+  reviews   Review[]
+
+  @@unique([versionId, field])
+  @@unique([id, versionId])
+  @@map("extracted_values")
+}
+
+// Append-only. Effective review for a value = latest row. The composite FK
+// guarantees the value belongs to version_id.
+model Review {
+  id                  String       @id @default(uuid()) @db.Uuid
+  versionId           String       @map("version_id") @db.Uuid
+  valueId             String       @map("value_id") @db.Uuid
+  reviewerId          String?      @map("reviewer_id") @db.Uuid
+  action              ReviewAction
+  correctedValue      String?      @map("corrected_value")
+  note                String?
+  carriedFromReviewId String?      @map("carried_from_review_id") @db.Uuid
+  createdAt           DateTime     @default(now()) @map("created_at")
+
+  version     DocumentVersion @relation(fields: [versionId], references: [id])
+  value       ExtractedValue  @relation(fields: [valueId, versionId], references: [id, versionId])
+  reviewer    User?           @relation(fields: [reviewerId], references: [id])
+  carriedFrom Review?         @relation("CarriedFrom", fields: [carriedFromReviewId], references: [id])
+  carriedTo   Review[]        @relation("CarriedFrom")
+
+  @@index([valueId, createdAt])
+  @@index([versionId])
+  @@map("reviews")
+}
+
+// Append-only.
+model AuditLog {
+  id       String   @id @default(uuid()) @db.Uuid
+  actorId  String?  @map("actor_id") @db.Uuid
+  action   String
+  entity   String
+  entityId String?  @map("entity_id")
+  payload  Json?
+  at       DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([actorId])
+  @@map("audit_log")
+}

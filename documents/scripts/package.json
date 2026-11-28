@@ -1,0 +1,8 @@
+{
+  "name": "@app/scripts",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": { "create-user": "tsx create-user.ts" },
+  "dependencies": { "@app/db": "workspace:*" },
+  "devDependencies": { "@types/node": "^22.10.0", "tsx": "^4.19.0" }
+}

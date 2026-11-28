@@ -15,11 +15,11 @@ Mark tasks `[x]` as they are completed.
 - Done when: infra starts via compose, `turbo run build test lint` is green.
 
 ## M1. Data layer and auth
-- [ ] Prisma schema and initial migration (section 9 of the technical draft)
-- [ ] Argon2 password hashing; `documents/scripts/create-user`; seed one user per role
-- [ ] `/auth/login`, `/auth/refresh` (rotation + reuse detection), `/auth/logout`, `/auth/me`
-- [ ] `AuthCookieService`, JWT strategy (cookie only), roles guard, Origin guard
-- [ ] Audit-log interceptor
+- [x] Prisma schema and initial migration (section 9 of the technical draft)
+- [x] Argon2 password hashing; `documents/scripts/create-user`; seed one user per role
+- [x] `/auth/login`, `/auth/refresh` (rotation + reuse detection), `/auth/logout`, `/auth/me`
+- [x] `AuthCookieService`, JWT strategy (cookie only), roles guard, Origin guard
+- [x] Audit-log interceptor
 - Tests: role matrix, expired/tampered token, refresh reuse, missing role, Origin mismatch.
 
 ## M2. Ingestion and storage

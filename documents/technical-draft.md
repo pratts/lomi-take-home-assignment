@@ -71,7 +71,7 @@ Roles are hierarchical: `creator` can also review and read; `reviewer` can also 
 
 - `POST /auth/login` checks email + argon2 password hash and sets two cookies, both `HttpOnly; Secure; SameSite=Strict`:
   - access token: ~15 min, `Path=/`.
-  - refresh token: ~7 days, `Path=/auth/refresh`, so it is only sent to the refresh endpoint.
+  - refresh token: ~7 days, `Path=<COOKIE_PATH_PREFIX>/auth` (e.g. `/api/auth` behind the proxy), so it is only sent to the auth endpoints (refresh and logout). The prefix must match the path the browser sees.
 - Refresh tokens are stored hashed in `refresh_tokens`, rotate on every use, and belong to a family. Reusing a rotated token revokes the whole family. Logout revokes.
 - `GET /auth/me` returns user and role. The UI never decodes the token.
 - `AuthCookieService` has two methods: `set(res, tokens)` and `clear(res)`. The JWT strategy reads only the cookie.
@@ -149,7 +149,7 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 
 ## 10. Configuration (env)
 
-`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `ALLOWED_ORIGINS`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
+`DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL`, `COOKIE_SAMESITE`, `COOKIE_SECURE`, `COOKIE_DOMAIN`, `COOKIE_PATH_PREFIX`, `ALLOWED_ORIGINS`, `SEED_USER_PASSWORD`, `TEST_DATABASE_URL`, `STORAGE_DRIVER`, `STORAGE_LOCAL_DIR`, `STORAGE_SIGNING_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `LLM_PROVIDER` (`openai` default | `claude`), `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `LOG_DIR`. `.env` is gitignored; `.env.example` is committed.
 
 ## 11. Known risks
 
@@ -162,3 +162,6 @@ Multiple reviewers: any reviewer can act; latest action wins and history is kept
 - Cookies require a single browser origin (section 5).
 - Local storage cannot be shared across Railway services (section 6).
 - Concurrent reviewers are not coordinated.
+- No login rate limiting or lockout yet.
+- Integration tests need a `TEST_DATABASE_URL` database (`CREATE DATABASE app_test`); they are skipped when it is unset.
+- Host port 5433 is used for Postgres to avoid clashing with a local Postgres on 5432.

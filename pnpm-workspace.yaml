@@ -2,3 +2,4 @@ packages:
   - "backend/*"
   - "backend/packages/*"
   - "frontend/*"
+  - "documents/scripts"
